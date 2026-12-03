@@ -1,6 +1,6 @@
 <div align="center">
 
-![StakePort](assets/banner.svg)
+![StakePort](assets/logo.png)
 
 ### The liquidity layer for real-world scarcity
 
