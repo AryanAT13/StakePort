@@ -57,7 +57,7 @@ export default function WordmarkFooter() {
             <p className="eyebrow mb-4">Network</p>
             <ul className="space-y-2.5 text-sm text-zinc-300">
               <li>
-                <span>Testnet live</span>
+                <span>Testnet</span>
                 <ul className="mt-2 list-disc pl-4 space-y-1.5 text-xs text-zinc-400">
                   <li>
                     <a
@@ -66,7 +66,7 @@ export default function WordmarkFooter() {
                       rel="noreferrer"
                       className="hover:text-white transition"
                     >
-                      Assets ↗
+                      Assets
                     </a>
                   </li>
                   <li>
@@ -76,7 +76,7 @@ export default function WordmarkFooter() {
                       rel="noreferrer"
                       className="hover:text-white transition"
                     >
-                      USDC ↗
+                      USDC
                     </a>
                   </li>
                 </ul>
