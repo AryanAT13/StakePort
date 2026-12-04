@@ -56,7 +56,31 @@ export default function WordmarkFooter() {
           <div>
             <p className="eyebrow mb-4">Network</p>
             <ul className="space-y-2.5 text-sm text-zinc-300">
-              <li>Testnet live</li>
+              <li>
+                <span>Testnet live</span>
+                <ul className="mt-2 list-disc pl-4 space-y-1.5 text-xs text-zinc-400">
+                  <li>
+                    <a
+                      href="https://sepolia.etherscan.io/address/0xf4076D326B4dc2D20e325fCc7cB77814e8790CA4"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="hover:text-white transition"
+                    >
+                      Assets ↗
+                    </a>
+                  </li>
+                  <li>
+                    <a
+                      href="https://sepolia.etherscan.io/address/0xaa6146F54562D9B27b2aFbEB1A23CaEBeaEa2DCE"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="hover:text-white transition"
+                    >
+                      USDC ↗
+                    </a>
+                  </li>
+                </ul>
+              </li>
             </ul>
           </div>
         </div>
