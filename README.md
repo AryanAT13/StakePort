@@ -67,7 +67,7 @@ The headline economic primitive. Because the chain can't know an asset's real va
 
 Any whale (not the creator) can acquire **100% of an asset** by paying a **25% premium over the higher of the initial valuation or the current market cap.** Trading halts permanently, the asset is flagged sold, and the entire pot — the buyout money *plus* the AMM's pooled cash — is distributed pro-rata to every token holder. If the token is trading below the asset's real-world worth, this is a profitable arbitrage: buy it all, take the physical object, flip it. That looming threat is what forces the token to trade at fair value.
 
-> The buyout math (`initiateBuyout`) was meticulously balanced to fix a critical economic exploit (the "Robin Hood Bug," where the creator's own liquidity was accidentally paid out to retail as a free dividend). See [Smart Contract Internals](#-smart-contract-internals).
+> The buyout math (`initiateBuyout`) was meticulously balanced to fix a critical economic exploit (the "Robin Hood Bug," where the creator's own liquidity was accidentally paid out to retail as a free dividend).
 
 ---
 
@@ -76,6 +76,11 @@ Any whale (not the creator) can acquire **100% of an asset** by paying a **25% p
 ![Lifecycle](assets/lifecycle.svg)
 
 Every asset travels the same path — predictable for sellers, transparent for traders, mathematically fair for everyone holding at exit.
+
+**Testnet:**
+* [Sepolia ETH Faucet (Alchemy)](https://www.alchemy.com/faucets/ethereum-sepolia)
+* [Asset Factory](https://sepolia.etherscan.io/address/0xf4076D326B4dc2D20e325fCc7cB77814e8790CA4)
+* [Mock USDC](https://sepolia.etherscan.io/address/0xaa6146F54562D9B27b2aFbEB1A23CaEBeaEa2DCE)
 
 ---
 
