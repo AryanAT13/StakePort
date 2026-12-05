@@ -24,26 +24,30 @@ At the same time, tokenizing these assets on-chain hits a fundamental wall: **th
 
 Tokenized real world assets (RWAs) are blockchainbased digital tokens that represent physical and traditional financial assets, such as cash, commodities, equities, bonds, credit, artwork, and intellectual property. The tokenization of RWAs marks a significant shift in how these assets can be accessed, exchanged, and managed, unlocking an era of new opportunities for both blockchain powered financial services and a wide variety of nonfinancial use cases underpinned by cryptography and decentralized consensus. RWAs can be tokenized on blockchain networks, allowing for fractional ownership, increased liquidity, and enhanced accessibility to traditionally illiquid assets.
 
----
 
-## Screenshots
 
-> Live captures from the deployed app. *(Drop your PNGs into [`assets/screenshots/`](assets/screenshots/) — filenames are pre-wired below.)*
+![StakePort](assets/rwa.png)
 
-| The Landing | The Markets Terminal |
-|:---:|:---:|
-| ![Landing](assets/screenshots/landing.png) | ![Markets](assets/screenshots/markets.png) |
-| **Cinematic WebGL hero** — an animated shader terrain sets the tone. | **Polymarket-style grid** — dense, filterable, live prices + fair-value spread. |
+Real World Assets (RWAs) encompass a wide range of tangible and intangible assets with intrinsic value. These are just a few examples of the diverse range of assets that can be tokenized on the blockchain.
 
-| The Asset Trading Terminal | The Creator Wizard |
-|:---:|:---:|
-| ![Asset terminal](assets/screenshots/asset-terminal.png) | ![Create wizard](assets/screenshots/create-wizard.png) |
-| **Chart, AI prospectus, ML gauge, risk match, trade panel** in one view. | **Guided listing** with a live AI prospectus + fair-value pre-check. |
+1. **Real Estate**: Residential, commercial, and industrial properties. Real estate tokenization allows investors to own fractional shares of properties, providing liquidity and diversification. 
 
-| The Portfolio | The Vault |
-|:---:|:---:|
-| ![Portfolio](assets/screenshots/portfolio.png) | ![Vault](assets/screenshots/vault.png) |
-| **Real P&L** with a sparkline, top/bottom movers, allocation bar. | **Settled assets** — "100% Acquired" for buyers, realized profit for founders. |
+2. **Commodities**: Physical commodities such as precious metals (gold, silver), agricultural products (grains, coffee), energy resources (oil, natural gas), and others can be tokenized to facilitate trading and investment.
+
+3. **Art and Collectibles**: Tokenization of art, rare collectibles, and memorabilia enables fractional ownership and investment opportunities in traditionally illiquid markets.
+
+4. **Intellectual Property (IP)**: Patents, copyrights, trademarks, and other IP rights. Tokenization allows creators to monetize their IP assets and investors to participate in revenue-sharing agreements.
+
+5. **Equity and Securities**: Shares of private companies, stocks, bonds, and other financial instruments can be tokenized to increase liquidity, streamline transactions, and enable global access to capital markets.
+
+6. **Revenue-Generating Contracts**: Contracts with predictable revenue streams, such as leases, royalties, and licensing agreements.
+
+7. **Deeds and Titles**: Tokenization of deeds, titles, and ownership certificates for real estate, vehicles, and other assets can streamline transfer processes and enhance transparency in ownership records.
+
+8. **Carbon Credits and Renewable Energy Assets**: Environmental assets such as carbon credits, renewable energy certificates (RECs), and carbon offsets.
+
+9. **Luxury Assets**: High-value items such as yachts, private jets, luxury watches and much more.
+
 
 ---
 
@@ -79,14 +83,14 @@ Every asset travels the same path — predictable for sellers, transparent for t
 
 | | Feature | What it does |
 |:---:|---|---|
-| 💧 | **AMM Trading** | Constant-product (`x·y=k`) pool prices every fraction continuously. A **2% swap fee stays in the pool**, deepening liquidity and taxing arbitrage bots. |
-| 🖼️ | **AI Appraiser** | Gemini multimodal reads imagery + notes → a standardized Christie's-grade prospectus, cached per asset. |
-| 📊 | **ML Quant Oracle** | Isolation Forest over live SerpAPI retail comps → a denoised fair-value floor. |
-| 🛡️ | **Risk Alignment** | A gradient-boosted classifier scores each asset's risk tier and matches it to *your* onboarding-declared appetite, in plain language. |
-| 🔒 | **Creator Vesting** | Founder shares are locked from selling for 60 days (anti-rug) — but a hostile buyout still liquidates them in full. |
-| 🏛️ | **The Vault** | Post-buyout, settled assets get a home: "100% Acquired · Physical Ownership" for buyers, "Sold / Liquidated" + realized profit for creators. |
-| 📈 | **Portfolio P&L** | Real cost-basis tracking (incl. founder baseline), an unrealized-P&L sparkline, top/bottom movers, and an allocation breakdown. |
-| 🔐 | **SIWE Auth** | Sign-In With Ethereum + JWT session — gasless signature, no passwords. |
+| 1 | **AMM Trading** | Constant-product (`x·y=k`) pool prices every fraction continuously. A **2% swap fee stays in the pool**, deepening liquidity and taxing arbitrage bots. |
+| 2 | **AI Appraiser** | Multimodal LLM reads imagery + notes → a standardized Christie's-grade prospectus, cached per asset. |
+| 3 | **ML Quant Oracle** | Isolation Forest over live SerpAPI retail comps → a denoised fair-value floor. |
+| 4 | **Risk Alignment** | A gradient-boosted classifier scores each asset's risk tier and matches it to *your* onboarding-declared appetite, in plain language. |
+| 5 | **Creator Vesting** | Founder shares are locked from selling for 60 days (anti-rug) — but a hostile buyout still liquidates them in full. |
+| 6 | **The Vault** | Post-buyout, settled assets get a home: "100% Acquired · Physical Ownership" for buyers, "Sold / Liquidated" + realized profit for creators. |
+| 7 | **Portfolio P&L** | Real cost-basis tracking (incl. founder baseline), an unrealized-P&L sparkline, top/bottom movers, and an allocation breakdown. |
+| 8 | **SIWE Auth** | Sign-In With Ethereum + JWT session — gasless signature, no passwords. |
 
 ---
 
@@ -98,7 +102,7 @@ Three distinct models, each the right tool for its job.
 
 ### 1 · The Appraiser — Multimodal LLM
 
-On listing, Gemini scans the raw imagery and the seller's notes and produces a professional 2-paragraph investment prospectus. This removes the copywriting burden from sellers and standardizes listing quality across the platform.
+On listing, LLM scans the raw imagery and the seller's notes and produces a professional 2-paragraph investment prospectus. This removes the copywriting burden from sellers and standardizes listing quality across the platform.
 
 ### 2 · The Oracle — Isolation Forest
 
@@ -176,7 +180,7 @@ TradeableAsset — Phase 9
 
 ![Architecture](assets/architecture.svg)
 
-The Next.js app is the orchestrator. The browser talks to the chain directly (wagmi/viem) for trades; server API routes talk **server-to-server** to Postgres (cache), the Python engine (AI/ML), and external services (Gemini, SerpAPI, Pinata). All expensive AI/ML results are cached in Postgres so page loads don't re-burn credits.
+The Next.js app is the orchestrator. The browser talks to the chain directly (wagmi/viem) for trades; server API routes talk **server-to-server** to Postgres (cache), the Python engine (AI/ML), and external services (LLM, SerpAPI, Pinata). All expensive AI/ML results are cached in Postgres so page loads don't re-burn credits.
 
 ---
 
@@ -188,38 +192,13 @@ The Next.js app is the orchestrator. The browser talks to the chain directly (wa
 | **Web3** | wagmi 2, viem 2, RainbowKit, SIWE + `jose` (JWT) |
 | **Contracts** | Solidity 0.8.28, Hardhat, OpenZeppelin 5, TypeChain |
 | **Backend / DB** | Next API routes, Prisma 6, PostgreSQL (Neon) |
-| **AI / ML** | Python, FastAPI, Google Gemini, SerpAPI, scikit-learn (Isolation Forest + Gradient Boosting), NumPy, Pillow |
+| **AI / ML** | Python, FastAPI, Google LLM, SerpAPI, scikit-learn (Isolation Forest + Gradient Boosting), NumPy, Pillow |
 | **Infra** | Vercel (frontend), Render (AI engine), Neon (DB), Sepolia (chain), Pinata (IPFS), Alchemy (RPC) |
 
 ---
 
-## Repository Structure
-
-```
-StakePort/
-├── contracts/            # Hardhat — Solidity + tests + deploy scripts
-│   ├── contracts/        #   TradeableAsset · AssetFactory · MockUSDC
-│   ├── scripts/deploy.ts #   deploys + prints the frontend env block
-│   └── test/Phase9.ts    #   fee / vesting / buyout invariants
-├── ai-engine/            # FastAPI microservice
-│   ├── main.py           #   /generate-desc · /fair-value · /risk-alignment
-│   ├── risk_engine.py    #   gradient-boosted risk classifier
-│   └── render.yaml       #   Render deploy blueprint
-├── frontend/             # Next.js app
-│   ├── prisma/schema.prisma
-│   └── src/
-│       ├── app/          #   routes + /api routes
-│       ├── components/   #   UI (landing, trading terminal, vault, …)
-│       └── lib/          #   env, auth, db, viem/rpc clients
-├── assets/               # README diagrams + screenshots
-└── DEPLOYMENT.md         # full production playbook
-```
-
----
 
 ## Getting Started (Local)
-
-**Prerequisites:** Node 20+, Python 3.12+, a MetaMask wallet, and free keys for [Gemini](https://aistudio.google.com/apikey), [SerpAPI](https://serpapi.com), and [Pinata](https://app.pinata.cloud). A [Neon](https://neon.tech) Postgres URL (a dev branch works for local too).
 
 ```bash
 git clone https://github.com/AryanAT13/StakePort.git
@@ -239,7 +218,7 @@ npm run deploy:local                   # terminal 2: deploy + copy the printed a
 cd ../ai-engine
 python -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env                   # add GEMINI_API_KEY + SERPAPI_KEY
+cp .env.example .env                   # add LLM_API_KEY + SERPAPI_KEY
 uvicorn main:app --port 8000
 ```
 
@@ -265,12 +244,6 @@ npm run dev                            # → http://localhost:3000
 | `AI_ENGINE_URL` | The FastAPI service URL |
 
 > Full list + production values are documented in [`frontend/.env.example`](frontend/.env.example).
-
----
-
-## Deployment
-
-Going live moves off localhost entirely — **Vercel** (frontend), **Render** (AI engine), **Neon** (Postgres), and **Sepolia** (contracts), all on free tiers. The complete step-by-step — accounts to create, which keys to generate vs reuse, exact env-var tables for each service, and free-tier gotchas — is in:
 
 ---
 
