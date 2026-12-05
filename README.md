@@ -2,43 +2,27 @@
 
 ![StakePort](assets/logo.png)
 
-### The liquidity layer for real-world scarcity
+### StakePort is the decentralized liquidity layer for trading real world physical scarcity.
 
-Fractionalize, trade, and acquire high-value physical assets — luxury watches, exotic cars, art, real estate — with the UX of Polymarket and the financial robustness of Uniswap.
-
-[![Live on Sepolia](https://img.shields.io/badge/Live-Sepolia_Testnet-22c55e?style=for-the-badge)](https://stake-port.vercel.app)
-&nbsp;
-[![Next.js](https://img.shields.io/badge/Next.js_16-000000?style=for-the-badge&logo=nextdotjs)](https://nextjs.org)
-[![Solidity](https://img.shields.io/badge/Solidity_0.8.28-363636?style=for-the-badge&logo=solidity)](https://soliditylang.org)
-[![Python](https://img.shields.io/badge/FastAPI_·_ML-009688?style=for-the-badge&logo=fastapi)](https://fastapi.tiangolo.com)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](#-license)
-
-**[Live Demo »](https://stake-port.vercel.app)** &nbsp;
-
+Fractionalize, trade, and acquire highvalue physical assets: Art, Real Estate, Commodities, Equity, Deeds & much more.<br>
+Turning illiquid Real World Assets into continuously tradeable markets.
 </div>
 
 ---
 
 ## The Problem
 
-Wealth has always traded on a different clock. A Patek Philippe that doubles in three years sits in a safe for a decade. A Manhattan penthouse takes eighteen months to clear escrow. The world's most valuable physical things **appreciate quietly and change hands rarely** — priced by closed circles of auction houses and private brokers, with thin buyer pools, opaque discovery, and theatrical liquidity.
+Wealth has always traded on a different clock. A Patek Philippe that doubles in three years sits in a safe for a decade. A Manhattan penthouse takes eighteen months to clear escrow. The world's most valuable physical things **appreciate quietly and change hands rarely** priced by closed circles of auction houses and private brokers, with thin buyer pools, opaque discovery, and theatrical liquidity.
 
-At the same time, tokenizing these assets on-chain hits a fundamental wall: **the blockchain is blind to the real world.** An Automated Market Maker only knows the ratio of tokens in its pool — it has no idea what a Rolex or a plot of land is actually worth. Without a reliable anchor, a tokenized asset is wide open to manipulation, and buyers have no baseline to judge fair value.
+At the same time, tokenizing these assets on-chain hits a fundamental wall: **the blockchain is blind to the real world.** An Automated Market Maker only knows the ratio of tokens in its pool: it has no idea what a Rolex or a plot of land is actually worth. Without a reliable anchor, a tokenized asset is wide open to manipulation, and buyers have no baseline to judge fair value.
 
 **Scarcity was the moat. StakePort is filling it in.**
 
 ---
 
-## What StakePort Does
+## RWAs on Blockchain
 
-StakePort is a decentralized exchange for physical scarcity. It combines four ideas that each fix a problem the others can't:
-
-1. **An AMM** gives every fractional share an instant, algorithmic price — no order books, no waiting for counterparties.
-2. **A multimodal AI appraiser** turns raw seller photos + notes into a standardized, Christie's-grade investment prospectus on every listing.
-3. **An ML quant oracle** scrapes live real-world retail data and filters the noise to produce a defensible fair-value floor — the anchor the blockchain lacks.
-4. **A dynamic hostile-buyout mechanism** uses trader greed to keep on-chain prices honest: undervaluation is never free money for long.
-
-The result feels like a professional trading terminal — dark, dense, live — not a Web3 toy.
+Tokenized real world assets (RWAs) are blockchainbased digital tokens that represent physical and traditional financial assets, such as cash, commodities, equities, bonds, credit, artwork, and intellectual property. The tokenization of RWAs marks a significant shift in how these assets can be accessed, exchanged, and managed, unlocking an era of new opportunities for both blockchain powered financial services and a wide variety of nonfinancial use cases underpinned by cryptography and decentralized consensus. RWAs can be tokenized on blockchain networks, allowing for fractional ownership, increased liquidity, and enhanced accessibility to traditionally illiquid assets.
 
 ---
 
