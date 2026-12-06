@@ -4,7 +4,7 @@
 
 ### StakePort is the decentralized liquidity layer for trading real world physical scarcity.
 
-Fractionalize, trade, and acquire highvalue physical assets: Art, Real Estate, Commodities, Equity, Deeds & much more.<br>
+Fractionalize, trade, and acquire highvalue assets: Art, Real Estate, Commodities, Equity, Deeds & much more.<br>
 Turning illiquid Real World Assets into continuously tradeable markets.
 </div>
 
