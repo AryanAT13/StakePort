@@ -27,6 +27,21 @@ export interface ResolvedAsset {
   images: string[];
 }
 
+// `assetUrl` is written on-chain by whoever lists the asset, so our server must
+// not fetch it blindly. Only IPFS gateways are allowed (the AI engine applies the
+// same list to image URLs).
+const IPFS_HOSTS = ["pinata.cloud", "mypinata.cloud", "ipfs.io", "dweb.link"];
+
+function isIpfsGatewayUrl(raw: string): boolean {
+  if (!URL.canParse(raw)) return false;
+  const { protocol, hostname, port } = new URL(raw);
+  return (
+    protocol === "https:" &&
+    port === "" &&
+    IPFS_HOSTS.some((h) => hostname === h || hostname.endsWith(`.${h}`))
+  );
+}
+
 export function normalizeAddress(raw: string): `0x${string}` | null {
   if (!raw || !isAddress(raw)) return null;
   return getAddress(raw); // checksummed
@@ -49,12 +64,15 @@ export async function resolveAsset(address: `0x${string}`): Promise<ResolvedAsse
   let description: string | undefined;
   let images: string[] = [];
 
-  // Heuristic: a proper IPFS metadata URL starts with http(s) and we get a
+  // Heuristic: a proper IPFS metadata URL is on a gateway and we get a
   // JSON back. Anything else (the legacy comma-joined format) we treat as a
   // raw image list.
   try {
-    if (metadataUrl.startsWith("http")) {
-      const res = await fetch(metadataUrl, { cache: "no-store" });
+    if (isIpfsGatewayUrl(metadataUrl)) {
+      const res = await fetch(metadataUrl, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(15_000),
+      });
       const ct = res.headers.get("content-type") || "";
       if (ct.includes("json")) {
         const j = (await res.json()) as { description?: string; images?: string[] };

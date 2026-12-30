@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { serverEnv } from "@/lib/env.server";
+import { callAiEngine, publicStatus } from "@/lib/aiEngine";
+import { toFairValueEstimate, type EngineFairValue } from "@/lib/fairValue";
 import { normalizeAddress, resolveAsset } from "@/lib/assetMetadata";
 
 /**
@@ -9,8 +10,38 @@ import { normalizeAddress, resolveAsset } from "@/lib/assetMetadata";
  * Unlike the prospectus, fair value is time-sensitive — Chrono24 prices move,
  * Zillow comps change — so we apply a TTL and refresh in the background when
  * the cache is older than that.
+ *
+ * The engine's full answer is stored in `fairValueRaw`, so cached responses carry
+ * the same transparency fields (listing counts, price range) as fresh ones.
  */
 const TTL_HOURS = 24;
+
+type CachedRow = {
+  fairValue: number | null;
+  fairValueCategory: string | null;
+  fairValueStatus: string | null;
+  fairValueRaw: string | null;
+  fairValueAt: Date | null;
+};
+
+function fromCache(row: CachedRow) {
+  let raw: Partial<EngineFairValue> = {};
+  try {
+    raw = JSON.parse(row.fairValueRaw ?? "{}");
+  } catch {
+    // Unreadable snapshot: the columns below are still valid.
+  }
+  return {
+    ...toFairValueEstimate({
+      ...raw,
+      predicted_price: row.fairValue ?? 0,
+      category: row.fairValueCategory ?? "GENERAL",
+      status: row.fairValueStatus ?? "",
+    }),
+    generatedAt: row.fairValueAt,
+    cached: true,
+  };
+}
 
 export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => null)) as { address?: string; force?: boolean } | null;
@@ -22,50 +53,29 @@ export async function POST(req: NextRequest) {
 
   const fresh =
     cached?.fairValue != null &&
-    cached?.fairValueAt &&
+    cached.fairValueAt &&
     Date.now() - cached.fairValueAt.getTime() < TTL_HOURS * 3600_000;
 
-  if (fresh && !body?.force) {
-    return NextResponse.json({
-      fairValue: cached!.fairValue,
-      category: cached!.fairValueCategory,
-      status: cached!.fairValueStatus,
-      generatedAt: cached!.fairValueAt,
-      cached: true,
-    });
+  if (cached && fresh && !body?.force) {
+    return NextResponse.json(fromCache(cached));
   }
 
   const asset = await resolveAsset(address);
 
-  const aiRes = await fetch(`${serverEnv.aiEngineUrl}/api/fair-value`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name: asset.name }),
-  });
+  const aiRes = await callAiEngine("/api/fair-value", { name: asset.name }, req);
 
   if (!aiRes.ok) {
     // If we have a stale cached value, prefer it over a hard failure — the
     // UI can still render with a "data may be stale" badge.
     if (cached?.fairValue != null) {
-      return NextResponse.json({
-        fairValue: cached.fairValue,
-        category: cached.fairValueCategory,
-        status: cached.fairValueStatus,
-        generatedAt: cached.fairValueAt,
-        cached: true,
-        stale: true,
-      });
+      return NextResponse.json({ ...fromCache(cached), stale: true });
     }
     const detail = await aiRes.text().catch(() => "");
     console.error("[ai/fair-value] engine error", aiRes.status, detail);
-    return NextResponse.json({ error: "Oracle unavailable" }, { status: 502 });
+    return NextResponse.json({ error: "Oracle unavailable" }, { status: publicStatus(aiRes.status) });
   }
 
-  const data = (await aiRes.json()) as {
-    predicted_price: number;
-    category: string;
-    status: string;
-  };
+  const data = (await aiRes.json()) as EngineFairValue;
 
   await prisma.assetMetadata.upsert({
     where: { contractAddress: cacheKey },
@@ -89,9 +99,7 @@ export async function POST(req: NextRequest) {
   });
 
   return NextResponse.json({
-    fairValue: data.predicted_price,
-    category: data.category,
-    status: data.status,
+    ...toFairValueEstimate(data),
     generatedAt: new Date(),
     cached: false,
   });

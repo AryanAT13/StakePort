@@ -8,10 +8,19 @@ import { useSession } from '@/hooks/useSession';
  * Risk Alignment card — Phase 9, Task 3.
  *
  * Buyer-only. Sits directly below the price chart on the asset page. Pulls
- * the quant risk classification (gradient-boosted model, see
+ * the quant risk score (a transparent factor model, see
  * ai-engine/risk_engine.py) via /api/ai/risk-alignment, compares the asset's
  * tier to the buyer's onboarding-declared appetite, and shows a casual,
  * human one-liner written by the LLM.
+ *
+ * Alignment is asymmetric. An asset riskier than the buyer's appetite is graded
+ * one step worse than one that is safer by the same amount, so "Medium" can mean
+ * either. The direction label says which:
+ *
+ *   buyer \ asset    conservative   moderate   aggressive
+ *   conservative     high           medium     low
+ *   moderate         high           high       medium
+ *   aggressive       medium         high       high
  *
  * Renders nothing when:
  *   - the viewer is the asset's creator (this is a *buyer* feature), or
@@ -23,13 +32,22 @@ import { useSession } from '@/hooks/useSession';
  */
 
 type Alignment = 'high' | 'medium' | 'low';
+type Direction = 'riskier' | 'safer' | 'match';
 type Data = {
   riskScore: number;
   riskTier: 'conservative' | 'moderate' | 'aggressive';
   alignment: Alignment;
+  direction: Direction;
   explanation: string;
   confidence: number;
+  evidence: 'cold_start' | 'developing' | 'established';
   profile: string;
+};
+
+const DIRECTION_LABEL: Record<Direction, string> = {
+  riskier: 'Riskier than your profile',
+  safer: 'Safer than your profile',
+  match: 'Matches your profile',
 };
 
 const ALIGN_CONFIG: Record<
@@ -138,13 +156,18 @@ export default function RiskAlignmentCard({
 
         {/* Verdict + copy */}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex flex-wrap items-center gap-x-2 mb-1">
             <span className={`text-sm font-semibold ${cfg.tint}`}>{cfg.label}</span>
             <span className="hidden sm:inline-flex items-center gap-1 text-[9px] uppercase tracking-[0.16em] text-zinc-500">
-              <Cpu className="w-2.5 h-2.5" /> ML scored
+              <Cpu className="w-2.5 h-2.5" /> {DIRECTION_LABEL[data.direction]}
             </span>
           </div>
           <p className="text-sm text-zinc-300 leading-snug">{data.explanation}</p>
+          {data.evidence === 'cold_start' && (
+            <p className="text-[11px] text-zinc-500 mt-1">
+              Few trades so far, so this leans on typical risk for the asset class.
+            </p>
+          )}
         </div>
 
         {/* Compact tier gauge */}

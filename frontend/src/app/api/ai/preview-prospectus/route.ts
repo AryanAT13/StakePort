@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { serverEnv } from "@/lib/env.server";
+import { callAiEngine, publicStatus } from "@/lib/aiEngine";
+import { getSession } from "@/lib/auth";
 
 /**
  * Stateless preview endpoint.
@@ -16,6 +17,10 @@ import { serverEnv } from "@/lib/env.server";
  * acceptable price of "seller sees the prospectus before they mint".
  */
 export async function POST(req: NextRequest) {
+  // Costs a paid search / LLM call, so it needs a signed-in user. The create
+  // wizard already requires one.
+  if (!(await getSession())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
   const body = (await req.json().catch(() => null)) as {
     name?: string;
     description?: string;
@@ -29,24 +34,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const aiRes = await fetch(`${serverEnv.aiEngineUrl}/api/generate-desc`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      name: body.name,
-      short_desc: body.description ?? "",
-      image_url: body.imageUrl,
-    }),
-  });
+  const aiRes = await callAiEngine(
+    "/api/generate-desc",
+    { name: body.name, short_desc: body.description ?? "", image_url: body.imageUrl },
+    req
+  );
 
   if (!aiRes.ok) {
     const detail = await aiRes.text().catch(() => "");
     console.error("[ai/preview-prospectus] engine error", aiRes.status, detail);
-    return NextResponse.json({ error: "AI engine unavailable" }, { status: 502 });
+    return NextResponse.json({ error: "AI engine unavailable" }, { status: publicStatus(aiRes.status) });
   }
 
-  const { description } = (await aiRes.json()) as { description: string };
-  return NextResponse.json({ prospectus: description, model: "gemini-3.5-flash" });
+  const { description, model } = (await aiRes.json()) as { description: string; model: string };
+  return NextResponse.json({ prospectus: description, model });
 }
 
 export const dynamic = "force-dynamic";

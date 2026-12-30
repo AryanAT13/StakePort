@@ -57,8 +57,8 @@
     <text x="444" y="392" class="tag" fill="#fcd34d">RENDER · FASTAPI</text>
     <text x="444" y="422" class="lbl">AI / ML Engine (Python)</text>
     <text x="444" y="448" class="sub">Gemini multimodal → prospectus</text>
-    <text x="444" y="470" class="sub">Isolation Forest → fair value</text>
-    <text x="444" y="492" class="sub">Gradient-Boosted Trees → risk tier</text>
+    <text x="444" y="470" class="sub">Screened comps → fair value</text>
+    <text x="444" y="492" class="sub">Factor model → risk tier</text>
     <text x="444" y="520" class="sub mono">/api/generate-desc · /fair-value · /risk-alignment</text>
   </g>
 

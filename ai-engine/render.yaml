@@ -9,7 +9,7 @@ services:
     rootDir: ai-engine
     plan: free
     # gunicorn with a uvicorn worker is the production-grade way to run FastAPI.
-    # Single worker keeps the trained ML model in one process (free tier RAM).
+    # Keep one worker: it fits free-tier RAM, and rate limits are counted in memory.
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn main:app -w 1 -k uvicorn.workers.UvicornWorker -b 0.0.0.0:$PORT --timeout 120
     healthCheckPath: /health
@@ -18,7 +18,9 @@ services:
         sync: false      # set in the Render dashboard (secret)
       - key: SERPAPI_KEY
         sync: false      # set in the Render dashboard (secret)
+      - key: INTERNAL_API_KEY
+        sync: false      # same value as INTERNAL_API_KEY in Vercel (secret)
       - key: FRONTEND_ORIGINS
         sync: false      # e.g. https://stakeport.vercel.app
       - key: PYTHON_VERSION
-        value: "3.12.7"
+        value: "3.11.11"

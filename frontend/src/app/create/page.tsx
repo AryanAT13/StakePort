@@ -24,13 +24,13 @@ import { useAccount, useWriteContract, useWaitForTransactionReceipt } from 'wagm
 import { decodeEventLog, parseEther } from 'viem';
 import Link from 'next/link';
 import { ArrowLeft, ArrowRight, Loader2, UploadCloud, X, Sparkles, Activity, Check, AlertTriangle } from 'lucide-react';
+import { describeComps, type FairValueEstimate } from '@/lib/fairValue';
 import Navbar from '@/components/Navbar';
 import StepIndicator from '@/components/create/StepIndicator';
 import { ASSET_FACTORY_ADDRESS, ASSET_FACTORY_ABI } from '@/constants/contracts';
 import { useSession } from '@/hooks/useSession';
 import { formatCompactUsd } from '@/lib/format';
 
-type FairValue = { value: number; category: string; status: string };
 
 const INITIAL = {
   name: '',
@@ -40,7 +40,7 @@ const INITIAL = {
   files: [] as File[],
   imageUrls: [] as string[],
   prospectus: '' as string,
-  fairValue: null as FairValue | null,
+  fairValue: null as FairValueEstimate | null,
 };
 
 export default function CreateAssetWizard() {
@@ -131,7 +131,7 @@ export default function CreateAssetWizard() {
       body: JSON.stringify({ name: form.name }),
     }).then(async (r) => {
       if (!r.ok) throw new Error('Fair-value generation failed');
-      return (await r.json()) as { fairValue: number; category: string; status: string };
+      return (await r.json()) as FairValueEstimate;
     });
 
     const [proRes, fvRes] = await Promise.allSettled([prospectusPromise, fairValuePromise]);
@@ -139,9 +139,7 @@ export default function CreateAssetWizard() {
     setForm((f) => ({
       ...f,
       prospectus: proRes.status === 'fulfilled' ? proRes.value.prospectus : f.prospectus,
-      fairValue: fvRes.status === 'fulfilled'
-        ? { value: fvRes.value.fairValue, category: fvRes.value.category, status: fvRes.value.status }
-        : f.fairValue,
+      fairValue: fvRes.status === 'fulfilled' ? fvRes.value : f.fairValue,
     }));
     setGenerating({ prospectus: false, fairValue: false });
 
@@ -539,7 +537,7 @@ function Step3({
   onRegenerate: () => void;
 }) {
   const valuationNum = parseFloat(form.valuation) || 0;
-  const fair = form.fairValue?.value ?? null;
+  const fair = form.fairValue?.fairValue ?? null;
   const pctVsFair = fair && fair > 0 ? ((valuationNum - fair) / fair) * 100 : null;
   const warning = pctVsFair !== null && Math.abs(pctVsFair) > 40;
 
@@ -587,7 +585,7 @@ function Step3({
             <p className="eyebrow flex items-center gap-2">
               <Activity className="w-3 h-3" /> ML Fair Value Oracle
             </p>
-            <p className="text-xs text-zinc-600 mt-1 font-mono">Isolation Forest · live comps</p>
+            <p className="text-xs text-zinc-600 mt-1 font-mono">Screened comps · Isolation Forest</p>
           </div>
         </div>
 
@@ -613,7 +611,7 @@ function Step3({
                 <div>
                   <p className="text-[11px] uppercase tracking-[0.18em] text-zinc-500 mb-2">Oracle estimate</p>
                   <p className="text-2xl md:text-3xl font-mono font-semibold tracking-tight">
-                    {formatCompactUsd(form.fairValue.value)}
+                    {fair ? formatCompactUsd(fair) : '—'}
                   </p>
                 </div>
               </div>
@@ -641,6 +639,9 @@ function Step3({
               <p className="text-[11px] text-zinc-600 mt-4 font-mono">
                 Category: {form.fairValue.category} · {form.fairValue.status}
               </p>
+              {describeComps(form.fairValue) && (
+                <p className="text-[11px] text-zinc-500 mt-1">{describeComps(form.fairValue)}</p>
+              )}
             </div>
           ) : (
             <p className="text-zinc-600 text-sm">Awaiting oracle…</p>

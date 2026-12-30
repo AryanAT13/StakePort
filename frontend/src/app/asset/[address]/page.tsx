@@ -38,6 +38,7 @@ import Navbar from '@/components/Navbar';
 import PriceChart from '@/components/PriceChart';
 import RiskAlignmentCard from '@/components/RiskAlignmentCard';
 import PageAtmosphere from '@/components/PageAtmosphere';
+import { describeComps, type FairValueEstimate } from '@/lib/fairValue';
 import { REAL_WORLD_ASSET_ABI, ERC20_ABI, MOCK_USDC_ADDRESS } from '@/constants/contracts';
 import { getClientPublicClient } from '@/lib/clientChain';
 import { formatCompactUsd } from '@/lib/format';
@@ -120,8 +121,8 @@ export default function AssetDetailsPage() {
   // ---- AI Appraiser + ML Oracle ----------------------------------------
   const [prospectus, setProspectus] = useState<string>('');
   const [prospectusLoading, setProspectusLoading] = useState(true);
-  const [fairValue, setFairValue] = useState<number | null>(null);
-  const [fairValueCategory, setFairValueCategory] = useState<string>('');
+  const [estimate, setEstimate] = useState<FairValueEstimate | null>(null);
+  const fairValue = estimate?.fairValue ?? null;
   const [fairValueLoading, setFairValueLoading] = useState(true);
 
   useEffect(() => {
@@ -148,8 +149,7 @@ export default function AssetDetailsPage() {
         });
         const j = await res.json();
         if (!cancelled && res.ok && typeof j.fairValue === 'number') {
-          setFairValue(j.fairValue);
-          setFairValueCategory(j.category ?? '');
+          setEstimate(j);
         }
       } catch {/* leave null */}
       finally { if (!cancelled) setFairValueLoading(false); }
@@ -327,7 +327,7 @@ export default function AssetDetailsPage() {
           <ChartFrame sold={!!isSold} assetAddress={assetAddress} />
 
           {/* Task 3: Risk Alignment — buyer-only, directly below the price
-              graph. Quant-scored (gradient-boosted model) + LLM one-liner. */}
+              graph. Quant-scored (factor model) + LLM one-liner. */}
           <RiskAlignmentCard assetAddress={assetAddress} isCreator={isCreator} />
 
           <AIProspectusCard prospectus={prospectus} loading={prospectusLoading} />
@@ -394,9 +394,8 @@ export default function AssetDetailsPage() {
 
           {/* ML Oracle — narrow-column variant (stacked header, 2-stat footer). */}
           <MLFairValueGauge
-            fair={fairValue}
+            estimate={estimate}
             marketCap={marketCap}
-            category={fairValueCategory}
             loading={fairValueLoading}
           />
 
@@ -688,10 +687,13 @@ function AIProspectusCard({ prospectus, loading }: { prospectus: string; loading
 /* ══════════════════════════════════════════════════════════════════════ */
 
 function MLFairValueGauge({
-  fair, marketCap, category, loading,
+  estimate, marketCap, loading,
 }: {
-  fair: number | null; marketCap: number; category: string; loading: boolean;
+  estimate: FairValueEstimate | null; marketCap: number; loading: boolean;
 }) {
+  const fair = estimate?.fairValue ?? null;
+  const comps = estimate && describeComps(estimate);
+  const weak = estimate?.confidence === 'low';
   // Position on a discount<-fair->premium ruler. We map a ±50% spread to
   // the full 0–100% width and clamp beyond that so extreme outliers don't
   // run off the bar.
@@ -707,7 +709,7 @@ function MLFairValueGauge({
           <Activity className="w-3 h-3" /> ML Fair Value
         </p>
         <p className="text-[10px] text-zinc-600 mt-1 font-mono">
-          Isolation Forest oracle
+          Screened comps · Isolation Forest
         </p>
       </div>
 
@@ -721,12 +723,18 @@ function MLFairValueGauge({
               {formatCompactUsd(fair)}
             </p>
             <p className="text-[10px] uppercase tracking-[0.18em] text-zinc-500 mt-1.5">
-              Anchor · real-world comps
+              Anchor · {estimate!.status}
             </p>
+            {estimate!.priceLow !== null && estimate!.priceHigh !== null && (
+              <p className="text-[11px] text-zinc-500 mt-2 font-mono tabular-nums">
+                Typical range {formatCompactUsd(estimate!.priceLow)} – {formatCompactUsd(estimate!.priceHigh)}
+              </p>
+            )}
           </>
         ) : (
-          <p className="text-xs text-zinc-600">Oracle offline</p>
+          <p className="text-xs text-zinc-600">{estimate ? 'No comparable listings found' : 'Oracle offline'}</p>
         )}
+        {!loading && comps && <p className="text-[11px] text-zinc-500 mt-2 leading-snug">{comps}</p>}
       </div>
 
       {/* Gauge ruler */}
@@ -764,7 +772,7 @@ function MLFairValueGauge({
       </div>
 
       {/* Warning — trimmed for narrow column */}
-      {spread !== null && Math.abs(spread) > 30 && (
+      {spread !== null && !weak && Math.abs(spread) > 30 && (
         <div className="mt-4 flex items-start gap-2 text-[11px]">
           <AlertTriangle className={`w-3 h-3 mt-0.5 flex-shrink-0 ${above ? 'text-red-400' : 'text-emerald-400'}`} />
           <p className="text-zinc-400 leading-snug">
@@ -775,8 +783,8 @@ function MLFairValueGauge({
         </div>
       )}
 
-      {category && (
-        <p className="text-[10px] text-zinc-600 mt-3.5 font-mono">{category}</p>
+      {estimate?.category && (
+        <p className="text-[10px] text-zinc-600 mt-3.5 font-mono">{estimate.category}</p>
       )}
     </div>
   );

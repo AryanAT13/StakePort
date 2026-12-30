@@ -1,181 +1,87 @@
 """
-Quant Risk Engine
-=================
+Quant risk engine: a transparent, deterministic factor model
+============================================================
 
-Classifies a real-world asset into a risk tier (conservative / moderate /
-aggressive) from quantitative market features, and emits a 0-100 risk score.
+Scores a tokenised real-world asset from 0 (calm) to 100 (speculative) and maps
+the score to a tier: conservative / moderate / aggressive.
 
-Why a gradient-boosted tree and not a Hugging Face model:
-    Risk classification here is a *tabular* problem — volatility, drawdown,
-    liquidity, etc. HF hosts NLP/vision transformers; none of them classify
-    financial risk from numeric features. Gradient-boosted decision trees
-    (the XGBoost / LightGBM family) are the canonical tool for this. We use
-    scikit-learn's GradientBoostingClassifier — same family, already a project
-    dependency, no extra install.
+Why this is not a trained model
+-------------------------------
+Nobody has labelled StakePort assets with their "true" risk tier, so there is
+nothing to train on. An earlier version trained a gradient-boosted classifier on
+synthetic rows labelled by a weighted formula. That only relearned the formula,
+with extra noise and a confidence number that meant nothing. This version states
+the formula openly instead. Once real outcomes exist (for example realised
+drawdown 90 days after listing), a trained model can be judged against this one.
 
-Cold-start training:
-    A fresh RWA exchange has no labelled history, so we bootstrap the model on
-    synthetically-generated examples whose labels follow a transparent domain
-    rule, then let the GBM learn a smooth, generalising decision boundary over
-    them (it is NOT just replaying the rule — it interpolates between regimes
-    and is robust to noise). When real labelled trades accumulate, retrain on
-    those by swapping `_synthesize_training_set()` for a real loader; nothing
-    else changes.
+How the score is built
+----------------------
+Each factor is a risk value in [0, 1]. The score is their weighted sum x 100:
 
-Feature vector (7 dims), all normalised to ~[0, 1]:
-    0  volatility              std-dev of log returns over price history
-    1  max_drawdown            worst peak-to-trough decline
-    2  appreciation_consistency fraction of up-moves (higher = steadier climb)
-    3  liquidity_score         pool depth relative to valuation (higher = deeper)
-    4  fair_value_gap          |market cap - oracle fair value| / fair value
-    5  category_risk           per-asset-class baseline (real estate low … etc.)
-    6  activity                trade-count saturation (higher = more liquid book)
+    asset_class    0.30   structural risk of the asset class
+    volatility     0.25   std-dev of per-trade log returns
+    drawdown       0.15   worst peak-to-trough fall
+    illiquidity    0.15   how little of the valuation the pool holds in USDC
+    valuation_gap  0.10   distance from the oracle's fair value
+    track_record   0.05   how little trading history there is
+
+Cold start: a new market has no volatility or drawdown to measure. Treating
+"not measured" as "low" is what made new collectibles look safe. Here an
+unmeasured factor starts at the asset-class level and shifts to the observed
+value as trades arrive: weight on observed data = n / (n + 20) after n returns.
+
+Where the numbers come from
+---------------------------
+The ORDER of the asset classes follows published long-run data. National housing
+returns had a standard deviation of about 10% a year against 22% for equities
+(Jorda et al., "The Rate of Return on Everything, 1870-2015"). Collectibles are
+riskier than their price indexes suggest, and also carry fashion and forgery risk
+(Dimson & Spaenjers, "Investing in Emotional Assets", 2014).
+The exact levels, weights and cut-offs are design judgements, not fitted values.
 """
 
 from __future__ import annotations
 
 import numpy as np
-from sklearn.ensemble import GradientBoostingClassifier
 
-CATEGORY_RISK = {
-    "REAL_ESTATE": 0.20,
-    "VEHICLE": 0.45,
-    "LUXURY_GOODS": 0.55,
-    "GENERAL": 0.70,
+TIERS = ("conservative", "moderate", "aggressive")
+MODERATE_FROM = 40.0
+AGGRESSIVE_FROM = 65.0
+
+WEIGHTS = {
+    "asset_class": 0.30,
+    "volatility": 0.25,
+    "drawdown": 0.15,
+    "illiquidity": 0.15,
+    "valuation_gap": 0.10,
+    "track_record": 0.05,
 }
 
-TIERS = ["conservative", "moderate", "aggressive"]
-TIER_CENTROIDS = np.array([18.0, 50.0, 82.0])
+# Structural risk per class, and the cold-start value for volatility/drawdown.
+# An unrecognised asset gets the highest level: unknown is not the same as safe.
+CLASS_RISK = {
+    "REAL_ESTATE": 0.25,
+    "VEHICLE": 0.55,
+    "LUXURY_GOODS": 0.80,
+    "GENERAL": 0.80,
+}
+
+SHRINKAGE_TRADES = 20     # returns needed before observed data gets half the weight
+VOLATILITY_AT_MAX = 0.15  # 15% per-trade std-dev counts as maximum risk
+DRAWDOWN_AT_MAX = 0.60    # a 60% fall counts as maximum risk
+UNKNOWN_GAP = 0.50        # no trustworthy oracle price
+UNKNOWN_ILLIQUIDITY = 0.75
+TOTAL_SUPPLY = 1000.0     # fixed in TradeableAsset.sol
 
 
-def _domain_risk(f: np.ndarray) -> float:
-    """Transparent weighted risk in [0, 1] used to LABEL synthetic samples.
-    The deployed model learns from these labels but generalises beyond them."""
-    volatility, drawdown, appreciation, liquidity, fv_gap, cat, activity = f
-    risk = (
-        0.26 * min(volatility / 0.5, 1.0)      # vol dominates
-        + 0.18 * drawdown
-        + 0.14 * (1.0 - appreciation)          # erratic climb = riskier
-        + 0.16 * (1.0 - liquidity)             # illiquid = riskier
-        + 0.10 * min(fv_gap, 1.0)              # mispriced vs oracle = riskier
-        + 0.16 * cat                           # asset-class baseline
-        - 0.08 * activity                      # active book = a touch safer
-    )
-    return float(np.clip(risk, 0.0, 1.0))
+def _unit(x: float) -> float:
+    return float(min(max(x, 0.0), 1.0))
 
 
-def _synthesize_training_set(n: int = 2500, seed: int = 42):
-    """Generate n labelled feature vectors spanning the plausible feature space."""
-    rng = np.random.default_rng(seed)
-    X = np.column_stack([
-        np.clip(rng.gamma(2.0, 0.12, n), 0, 1.2),   # volatility (right-skewed)
-        rng.beta(2.0, 4.0, n),                       # drawdown
-        rng.beta(3.0, 2.5, n),                       # appreciation_consistency
-        rng.beta(2.5, 2.5, n),                       # liquidity_score
-        np.clip(rng.gamma(1.5, 0.2, n), 0, 1.5),     # fair_value_gap
-        rng.choice(list(CATEGORY_RISK.values()), n), # category_risk
-        rng.beta(2.0, 2.0, n),                       # activity
-    ])
-    # Label from the domain rule, with a little Gaussian jitter so the
-    # boundaries aren't razor-sharp (forces the GBM to actually generalise).
-    y = np.empty(n, dtype=int)
-    for i in range(n):
-        r = _domain_risk(X[i]) + rng.normal(0, 0.05)
-        y[i] = 0 if r < 0.38 else (1 if r < 0.63 else 2)
-    return X, y
-
-
-class RiskModel:
-    """Lazily-trained singleton wrapper around the gradient-boosted classifier."""
-
-    _instance: "RiskModel | None" = None
-
-    def __init__(self):
-        X, y = _synthesize_training_set()
-        self.clf = GradientBoostingClassifier(
-            n_estimators=160,
-            max_depth=3,
-            learning_rate=0.08,
-            subsample=0.9,
-            random_state=42,
-        )
-        self.clf.fit(X, y)
-
-    @classmethod
-    def get(cls) -> "RiskModel":
-        if cls._instance is None:
-            cls._instance = RiskModel()
-        return cls._instance
-
-    def predict(self, features: np.ndarray):
-        proba = self.clf.predict_proba(features.reshape(1, -1))[0]
-        # Smooth 0-100 score = probability-weighted centroid blend.
-        score = float(np.dot(proba, TIER_CENTROIDS))
-        tier_idx = int(np.argmax(proba))
-        return score, TIERS[tier_idx], proba
-
-
-def extract_features(
-    price_history: list[float],
-    category: str,
-    valuation: float,
-    fair_value: float | None,
-    liquidity_usdc: float | None,
-) -> np.ndarray:
-    """Turn raw on-chain + oracle inputs into the 7-dim normalised feature vector.
-
-    `price_history` is the chronological list of AMM prices (one per trade).
-    Robust to thin/empty history — a brand-new market gets sensible defaults
-    that lean slightly conservative until it has a track record.
-    """
-    prices = np.array([p for p in price_history if p and p > 0], dtype=float)
-
-    # --- volatility: std of log returns -----------------------------------
-    if prices.size >= 2:
-        log_ret = np.diff(np.log(prices))
-        volatility = float(np.std(log_ret))
-    else:
-        volatility = 0.08  # unknown → mild default
-
-    # --- max drawdown ------------------------------------------------------
-    if prices.size >= 2:
-        running_max = np.maximum.accumulate(prices)
-        drawdowns = (running_max - prices) / running_max
-        max_drawdown = float(np.max(drawdowns))
-    else:
-        max_drawdown = 0.05
-
-    # --- appreciation consistency: share of non-negative moves ------------
-    if prices.size >= 2:
-        diffs = np.diff(prices)
-        appreciation = float(np.mean(diffs >= 0))
-    else:
-        appreciation = 0.5
-
-    # --- liquidity: pool USDC relative to valuation -----------------------
-    if liquidity_usdc and valuation and valuation > 0:
-        # A pool holding ~half the valuation (our launch default) ≈ healthy.
-        liquidity_score = float(np.clip((liquidity_usdc / valuation) / 0.5, 0, 1))
-    else:
-        liquidity_score = 0.4
-
-    # --- fair-value gap ----------------------------------------------------
-    if fair_value and fair_value > 0 and prices.size >= 1:
-        market_cap = prices[-1] * 1000.0  # 1000 = fixed total supply
-        fv_gap = float(abs(market_cap - fair_value) / fair_value)
-    else:
-        fv_gap = 0.15
-
-    # --- category baseline -------------------------------------------------
-    cat = CATEGORY_RISK.get((category or "GENERAL").upper(), CATEGORY_RISK["GENERAL"])
-
-    # --- activity: saturating function of trade count ---------------------
-    activity = float(np.clip(prices.size / 25.0, 0, 1))
-
-    return np.array([
-        volatility, max_drawdown, appreciation,
-        liquidity_score, fv_gap, cat, activity,
-    ], dtype=float)
+def tier_for(score: float) -> str:
+    if score >= AGGRESSIVE_FROM:
+        return "aggressive"
+    return "moderate" if score >= MODERATE_FROM else "conservative"
 
 
 def score_asset(
@@ -185,21 +91,94 @@ def score_asset(
     fair_value: float | None = None,
     liquidity_usdc: float | None = None,
 ) -> dict:
-    """Public entry point. Returns score, tier, per-class confidence, features."""
-    features = extract_features(price_history, category, valuation, fair_value, liquidity_usdc)
-    score, tier, proba = RiskModel.get().predict(features)
+    """Score one asset.
+
+    `price_history` is chronological and starts with the launch price, followed
+    by the pool price after each trade.
+    """
+    category = (category or "GENERAL").strip().upper()
+    if category not in CLASS_RISK:
+        category = "GENERAL"
+    class_risk = CLASS_RISK[category]
+
+    prices = np.array([p for p in price_history if p > 0], dtype=float)
+    n_returns = max(prices.size - 1, 0)
+    observed = n_returns / (n_returns + SHRINKAGE_TRADES)
+
+    volatility = drawdown = 0.0
+    if n_returns:
+        # RMS around zero, not np.std: with one return np.std is always 0, and a
+        # steady one-way slide should still count as movement.
+        volatility = float(np.sqrt(np.mean(np.diff(np.log(prices)) ** 2)))
+        peaks = np.maximum.accumulate(prices)
+        drawdown = float(np.max((peaks - prices) / peaks))
+
+    def blend(measured: float) -> float:
+        return observed * _unit(measured) + (1 - observed) * class_risk
+
+    if liquidity_usdc is None:
+        illiquidity = UNKNOWN_ILLIQUIDITY
+    else:
+        illiquidity = 1 - _unit(liquidity_usdc / valuation)
+
+    # Before the first trade the market cap is the listed valuation, so an
+    # overpriced listing is caught at launch.
+    market_cap = float(prices[-1]) * TOTAL_SUPPLY if prices.size else valuation
+    gap = (market_cap - fair_value) / fair_value if fair_value else None
+    if gap is None:
+        gap_risk = UNKNOWN_GAP
+    else:
+        # Paying above fair value is a direct loss risk; below it is only a sign
+        # that the price is unsettled, so it counts half.
+        gap_risk = _unit(gap if gap >= 0 else -gap / 2)
+
+    values = {
+        "asset_class": class_risk,
+        "volatility": blend(volatility / VOLATILITY_AT_MAX),
+        "drawdown": blend(drawdown / DRAWDOWN_AT_MAX),
+        "illiquidity": illiquidity,
+        "valuation_gap": gap_risk,
+        "track_record": 1 - observed,
+    }
+    # Share of each factor that is backed by data rather than an assumption.
+    coverage = {
+        "asset_class": 0.0 if category == "GENERAL" else 1.0,
+        "volatility": observed,
+        "drawdown": observed,
+        "illiquidity": 0.0 if liquidity_usdc is None else 1.0,
+        "valuation_gap": 0.0 if gap is None else 1.0,
+        "track_record": 1.0,
+    }
+
+    score = 100 * sum(WEIGHTS[k] * values[k] for k in WEIGHTS)
+    # One physical car or collectible is never a conservative holding, however
+    # calm its pool looks. A quiet AMM can't reveal forgery, damage or a fad ending.
+    if class_risk > 0.5:
+        score = max(score, MODERATE_FROM)
+    score = round(score, 1)
+
     return {
-        "risk_score": round(score, 1),
-        "risk_tier": tier,
-        "confidence": round(float(np.max(proba)), 3),
-        "probabilities": {TIERS[i]: round(float(proba[i]), 3) for i in range(3)},
+        "risk_score": score,
+        "risk_tier": tier_for(score),
+        # How much of the score rests on data. NOT a probability of being right.
+        "confidence": round(sum(WEIGHTS[k] * coverage[k] for k in WEIGHTS), 3),
+        "evidence": (
+            "cold_start" if n_returns < 10
+            else "developing" if n_returns < 40
+            else "established"
+        ),
+        "factors": {
+            k: {
+                "value": round(values[k], 4),
+                "weight": WEIGHTS[k],
+                "points": round(100 * WEIGHTS[k] * values[k], 1),
+            }
+            for k in WEIGHTS
+        },
         "features": {
-            "volatility": round(float(features[0]), 4),
-            "max_drawdown": round(float(features[1]), 4),
-            "appreciation_consistency": round(float(features[2]), 4),
-            "liquidity_score": round(float(features[3]), 4),
-            "fair_value_gap": round(float(features[4]), 4),
-            "category_risk": round(float(features[5]), 4),
-            "activity": round(float(features[6]), 4),
+            "trades": n_returns,
+            "volatility": round(volatility, 4),
+            "max_drawdown": round(drawdown, 4),
+            "fair_value_gap": None if gap is None else round(gap, 4),
         },
     }

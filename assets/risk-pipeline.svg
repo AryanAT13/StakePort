@@ -11,17 +11,17 @@
   </defs>
   <rect width="1200" height="330" fill="url(#rbg)"/>
   <text x="60" y="56" fill="#fafafa" font-size="26" font-weight="700" letter-spacing="-0.6">Risk Alignment pipeline</text>
-  <text x="60" y="82" fill="#71717a" font-size="14">A gradient-boosted classifier scores the asset; the LLM only writes the friendly line.</text>
+  <text x="60" y="82" fill="#71717a" font-size="14">A transparent factor model scores the asset; the LLM only writes the friendly line.</text>
 
   <!-- 1 features -->
   <g transform="translate(60 130)">
     <rect width="230" height="150" rx="12" class="box"/>
     <text x="20" y="34" class="s mono">STEP 1 · FEATURES</text>
-    <text x="20" y="62" class="t">7 quant signals</text>
+    <text x="20" y="62" class="t">6 weighted factors</text>
     <text x="20" y="86" class="s">volatility · drawdown</text>
-    <text x="20" y="104" class="s">liquidity · fair-value gap</text>
-    <text x="20" y="122" class="s">appreciation · category</text>
-    <text x="20" y="140" class="s">book activity</text>
+    <text x="20" y="104" class="s">illiquidity · fair-value gap</text>
+    <text x="20" y="122" class="s">asset class</text>
+    <text x="20" y="140" class="s">track record</text>
   </g>
   <line x1="290" y1="205" x2="345" y2="205" stroke="#3f3f46" stroke-width="1.5" marker-end="url(#rarr)"/>
 
@@ -29,11 +29,11 @@
   <g transform="translate(350 130)">
     <rect width="230" height="150" rx="12" fill="#a78bfa" fill-opacity="0.05" stroke="#a78bfa" stroke-opacity="0.3"/>
     <text x="20" y="34" class="s mono" fill="#c4b5fd">STEP 2 · MODEL</text>
-    <text x="20" y="62" class="t">Gradient-Boosted Trees</text>
-    <text x="20" y="86" class="s">scikit-learn GBM</text>
-    <text x="20" y="104" class="s">(XGBoost/LightGBM family)</text>
+    <text x="20" y="62" class="t">Factor model</text>
+    <text x="20" y="86" class="s">weighted sum, no black box</text>
+    <text x="20" y="104" class="s">new markets start at class risk</text>
     <text x="20" y="122" class="s">→ tier + 0–100 score</text>
-    <text x="20" y="140" class="s">→ class probabilities</text>
+    <text x="20" y="140" class="s">→ share backed by data</text>
   </g>
   <line x1="580" y1="205" x2="635" y2="205" stroke="#3f3f46" stroke-width="1.5" marker-end="url(#rarr)"/>
 
@@ -44,7 +44,7 @@
     <text x="20" y="62" class="t">vs your appetite</text>
     <text x="20" y="86" class="s">conservative / moderate /</text>
     <text x="20" y="104" class="s">aggressive (from onboarding)</text>
-    <text x="20" y="128" class="s">→ High · Medium · Low</text>
+    <text x="20" y="122" class="s">→ High · Medium · Low</text>
   </g>
   <line x1="870" y1="205" x2="925" y2="205" stroke="#3f3f46" stroke-width="1.5" marker-end="url(#rarr)"/>
 

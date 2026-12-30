@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { serverEnv } from "@/lib/env.server";
+import { callAiEngine, publicStatus } from "@/lib/aiEngine";
 import { normalizeAddress, resolveAsset } from "@/lib/assetMetadata";
 
 /**
@@ -46,22 +46,18 @@ export async function POST(req: NextRequest) {
 
   // Talk to the Python microservice. We forward the resolved image URL
   // directly — keeps the Python side stateless.
-  const aiRes = await fetch(`${serverEnv.aiEngineUrl}/api/generate-desc`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      name: asset.name,
-      short_desc: asset.description ?? "",
-      image_url: asset.images[0] ?? "",
-    }),
-  });
+  const aiRes = await callAiEngine(
+    "/api/generate-desc",
+    { name: asset.name, short_desc: asset.description ?? "", image_url: asset.images[0] ?? "" },
+    req
+  );
 
   if (!aiRes.ok) {
     const detail = await aiRes.text().catch(() => "");
     console.error("[ai/prospectus] engine error", aiRes.status, detail);
-    return NextResponse.json({ error: "AI engine unavailable" }, { status: 502 });
+    return NextResponse.json({ error: "AI engine unavailable" }, { status: publicStatus(aiRes.status) });
   }
-  const { description } = (await aiRes.json()) as { description: string };
+  const { description, model } = (await aiRes.json()) as { description: string; model: string };
 
   await prisma.assetMetadata.upsert({
     where: { contractAddress: cacheKey },
@@ -70,21 +66,21 @@ export async function POST(req: NextRequest) {
       name: asset.name,
       symbol: asset.symbol,
       prospectus: description,
-      prospectusModel: "gemini-3.5-flash",
+      prospectusModel: model,
       prospectusAt: new Date(),
     },
     update: {
       name: asset.name,
       symbol: asset.symbol,
       prospectus: description,
-      prospectusModel: "gemini-3.5-flash",
+      prospectusModel: model,
       prospectusAt: new Date(),
     },
   });
 
   return NextResponse.json({
     prospectus: description,
-    model: "gemini-3.5-flash",
+    model,
     generatedAt: new Date(),
     cached: false,
   });

@@ -119,6 +119,7 @@ Push the repo to GitHub first, then:
 |---|---|
 | `GEMINI_API_KEY` | your Gemini key |
 | `SERPAPI_KEY` | your SerpAPI key |
+| `INTERNAL_API_KEY` | **generate new**: `openssl rand -hex 32`. Vercel needs the same value |
 | `FRONTEND_ORIGINS` | `*` for now — tighten to the Vercel URL in step 5 |
 
 3. Deploy. Copy the service URL, e.g. `https://stakeport-ai-engine.onrender.com`.
@@ -148,6 +149,7 @@ Push the repo to GitHub first, then:
 | `JWT_SECRET` | **generate new**: `openssl rand -hex 32` | secret |
 | `PINATA_JWT` | your Pinata JWT | secret |
 | `AI_ENGINE_URL` | the Render URL from step 3 (no trailing slash) | secret |
+| `INTERNAL_API_KEY` | the exact value you set on Render | secret |
 
 5. Deploy. You get `https://<project>.vercel.app`.
 

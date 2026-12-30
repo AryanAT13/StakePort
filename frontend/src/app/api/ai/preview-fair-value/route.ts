@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { serverEnv } from "@/lib/env.server";
+import { callAiEngine, publicStatus } from "@/lib/aiEngine";
+import { getSession } from "@/lib/auth";
+import { toFairValueEstimate, type EngineFairValue } from "@/lib/fairValue";
 
 /**
  * Stateless fair-value preview for the create wizard. Same trade-off as
@@ -8,34 +10,24 @@ import { serverEnv } from "@/lib/env.server";
  * populates the long-lived cache.
  */
 export async function POST(req: NextRequest) {
+  // Costs a paid search / LLM call, so it needs a signed-in user. The create
+  // wizard already requires one.
+  if (!(await getSession())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
   const body = (await req.json().catch(() => null)) as { name?: string } | null;
   if (!body?.name) {
     return NextResponse.json({ error: "name is required" }, { status: 400 });
   }
 
-  const aiRes = await fetch(`${serverEnv.aiEngineUrl}/api/fair-value`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name: body.name }),
-  });
+  const aiRes = await callAiEngine("/api/fair-value", { name: body.name }, req);
 
   if (!aiRes.ok) {
     const detail = await aiRes.text().catch(() => "");
     console.error("[ai/preview-fair-value] engine error", aiRes.status, detail);
-    return NextResponse.json({ error: "Oracle unavailable" }, { status: 502 });
+    return NextResponse.json({ error: "Oracle unavailable" }, { status: publicStatus(aiRes.status) });
   }
 
-  const data = (await aiRes.json()) as {
-    predicted_price: number;
-    category: string;
-    status: string;
-  };
-
-  return NextResponse.json({
-    fairValue: data.predicted_price,
-    category: data.category,
-    status: data.status,
-  });
+  return NextResponse.json(toFairValueEstimate((await aiRes.json()) as EngineFairValue));
 }
 
 export const dynamic = "force-dynamic";
