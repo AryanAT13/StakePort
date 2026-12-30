@@ -39,7 +39,7 @@ describe("TradeableAsset — Phase 9", () => {
     const kBefore = tokenReserveBefore * usdcReserveBefore;
 
     await usdc.connect(retail).approve(assetAddr, ethers.MaxUint256);
-    await asset.connect(retail).buyTokens(ethers.parseEther("1000"));
+    await asset.connect(retail).buyTokens(ethers.parseEther("1000"), 0);
 
     const tokenReserveAfter = await asset.balanceOf(assetAddr);
     const usdcReserveAfter = await usdc.balanceOf(assetAddr);
@@ -55,7 +55,7 @@ describe("TradeableAsset — Phase 9", () => {
     const { asset, creator } = await deploy();
     expect(await asset.isCreatorLocked()).to.equal(true);
     await expect(
-      asset.connect(creator).sellTokens(ethers.parseEther("100"))
+      asset.connect(creator).sellTokens(ethers.parseEther("100"), 0)
     ).to.be.revertedWith("Creator shares locked (anti-rug vesting)");
   });
 
@@ -63,16 +63,16 @@ describe("TradeableAsset — Phase 9", () => {
     const { asset, creator } = await deploy();
     await time.increase(61 * 24 * 60 * 60); // 61 days
     expect(await asset.isCreatorLocked()).to.equal(false);
-    await expect(asset.connect(creator).sellTokens(ethers.parseEther("100"))).to.not.be.reverted;
+    await expect(asset.connect(creator).sellTokens(ethers.parseEther("100"), 0)).to.not.be.reverted;
   });
 
   it("lets a non-creator sell freely during the creator lockup", async () => {
     const { asset, usdc, retail } = await deploy();
     const assetAddr = await asset.getAddress();
     await usdc.connect(retail).approve(assetAddr, ethers.MaxUint256);
-    await asset.connect(retail).buyTokens(ethers.parseEther("5000"));
+    await asset.connect(retail).buyTokens(ethers.parseEther("5000"), 0);
     // retail now holds tokens; selling must work even though creator is locked.
-    await expect(asset.connect(retail).sellTokens(ethers.parseEther("10"))).to.not.be.reverted;
+    await expect(asset.connect(retail).sellTokens(ethers.parseEther("10"), 0)).to.not.be.reverted;
   });
 
   it("EXCEPTION: a hostile buyout still liquidates the locked creator", async () => {

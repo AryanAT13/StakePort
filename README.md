@@ -79,8 +79,8 @@ Every asset travels the same path — predictable for sellers, transparent for t
 
 **Testnet:**
 * [Sepolia ETH Faucet (Alchemy)](https://www.alchemy.com/faucets/ethereum-sepolia)
-* [Asset Factory](https://sepolia.etherscan.io/address/0xf4076D326B4dc2D20e325fCc7cB77814e8790CA4)
-* [Mock USDC](https://sepolia.etherscan.io/address/0xaa6146F54562D9B27b2aFbEB1A23CaEBeaEa2DCE)
+* [Asset Factory](https://sepolia.etherscan.io/address/0x7A5eA25a954124D74D802059EED74Aee4C3686ED)
+* [Mock USDC](https://sepolia.etherscan.io/address/0xBf7E239E1D61b8eEC2886192c4Fc91ED032B2de1)
 
 ---
 

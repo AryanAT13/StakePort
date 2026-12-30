@@ -61,7 +61,7 @@ export default function WordmarkFooter() {
                 <ul className="mt-2 list-disc pl-4 space-y-1.5 text-xs text-zinc-400">
                   <li>
                     <a
-                      href="https://sepolia.etherscan.io/address/0xf4076D326B4dc2D20e325fCc7cB77814e8790CA4"
+                      href="https://sepolia.etherscan.io/address/0xBf7E239E1D61b8eEC2886192c4Fc91ED032B2de1"
                       target="_blank"
                       rel="noreferrer"
                       className="hover:text-white transition"
@@ -71,7 +71,7 @@ export default function WordmarkFooter() {
                   </li>
                   <li>
                     <a
-                      href="https://sepolia.etherscan.io/address/0xaa6146F54562D9B27b2aFbEB1A23CaEBeaEa2DCE"
+                      href="https://sepolia.etherscan.io/address/0x7A5eA25a954124D74D802059EED74Aee4C3686ED"
                       target="_blank"
                       rel="noreferrer"
                       className="hover:text-white transition"

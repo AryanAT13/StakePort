@@ -19,7 +19,7 @@ import { formatCompactUsd } from '@/lib/format';
  *   ACQUIRER  (buyoutBuyer == you)  → "100% Acquired · Physical Ownership"
  *                                      premium gold treatment; you hold the
  *                                      real object now.
- *   FOUNDER   (owner == you, sold)  → "Sold · Liquidated" + realized profit
+ *   FOUNDER   (creator == you, sold)  → "Sold · Liquidated" + realized profit
  *                                      (proceeds − initial USDC seed).
  *   HOLDER    (you held tokens)     → "Settled" + your payout (claimed or
  *                                      claimable).
@@ -46,7 +46,7 @@ function VaultCard({
     contracts: [
       { address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'sold' },
       { address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'buyoutBuyer' },
-      { address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'owner' },
+      { address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'creator' },
       { address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'assetName' },
       { address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'assetUrl' },
       { address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'valuation' },
@@ -62,7 +62,7 @@ function VaultCard({
 
   const sold = data?.[0]?.result as boolean | undefined;
   const buyoutBuyer = data?.[1]?.result as string | undefined;
-  const owner = data?.[2]?.result as string | undefined;
+  const creator = data?.[2]?.result as string | undefined;
   const name = data?.[3]?.result as string | undefined;
   const assetUrl = data?.[4]?.result as string | undefined;
   const valuation = data?.[5]?.result as bigint | undefined;
@@ -73,7 +73,7 @@ function VaultCard({
 
   // Determine role.
   const isAcquirer = !!buyoutBuyer && buyoutBuyer.toLowerCase() === userAddress.toLowerCase();
-  const isFounder = !!owner && owner.toLowerCase() === userAddress.toLowerCase();
+  const isFounder = !!creator && creator.toLowerCase() === userAddress.toLowerCase();
   const pendingClaim =
     (tokenBalance && finalCashPerToken
       ? parseFloat(formatEther(tokenBalance)) * parseFloat(formatEther(finalCashPerToken))

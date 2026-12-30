@@ -25,9 +25,8 @@ import { normalizeAddress } from '@/lib/assetMetadata';
 
 const ASSET_ABI = parseAbi([
   'function valuation() view returns (uint256)',
-  'function paymentToken() view returns (address)',
+  'function reserveUsdc() view returns (uint256)',
 ] as const);
-const ERC20_BAL = parseAbi(['function balanceOf(address) view returns (uint256)'] as const);
 
 type CacheEntry = { at: number; payload: unknown };
 const cache = new Map<string, CacheEntry>();
@@ -62,17 +61,11 @@ export async function POST(req: NextRequest) {
       where: { contractAddress: address.toLowerCase() },
     });
 
-    // --- on-chain: valuation + payment token + pool liquidity ------------
-    const [valuationRaw, paymentToken] = await Promise.all([
+    // --- on-chain: valuation + pool liquidity ----------------------------
+    const [valuationRaw, liquidityRaw] = await Promise.all([
       client.readContract({ address, abi: ASSET_ABI, functionName: 'valuation' }),
-      client.readContract({ address, abi: ASSET_ABI, functionName: 'paymentToken' }),
+      client.readContract({ address, abi: ASSET_ABI, functionName: 'reserveUsdc' }),
     ]);
-    const liquidityRaw = await client.readContract({
-      address: paymentToken as `0x${string}`,
-      abi: ERC20_BAL,
-      functionName: 'balanceOf',
-      args: [address],
-    });
 
     // --- price history from Traded events --------------------------------
     const logs = await client.getLogs({

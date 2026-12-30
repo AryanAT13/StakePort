@@ -26,9 +26,10 @@
  * so re-renders don't burn Gemini / SerpAPI credits.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useAccount, useReadContract, useWriteContract, useWaitForTransactionReceipt } from 'wagmi';
+import { useQueryClient } from '@tanstack/react-query';
 import { decodeEventLog, formatEther, parseEther, parseAbiItem } from 'viem';
 import { Activity, AlertTriangle, ChevronLeft, ChevronRight, Lock, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
@@ -42,6 +43,16 @@ import { getClientPublicClient } from '@/lib/clientChain';
 import { formatCompactUsd } from '@/lib/format';
 
 const publicClient = getClientPublicClient();
+// Prices move when anyone trades, so poll them about once per block.
+const LIVE = { refetchInterval: 12_000 };
+
+/** Turn a wallet / revert error into one line a trader can act on. */
+function txErrorMessage(e: Error): string {
+  if (/Slippage:/.test(e.message)) return 'Price moved past your slippage limit. Nothing was traded.';
+  if (/Offer too low/.test(e.message)) return 'The buyout price went up before you confirmed. Try again.';
+  return e.message.split('\n')[0]!.slice(0, 160);
+}
+
 const PLACEHOLDER = 'https://placehold.co/1200x900/0a0a0a/27272a?text=%E2%97%87';
 
 export default function AssetDetailsPage() {
@@ -54,27 +65,26 @@ export default function AssetDetailsPage() {
   const { data: symbol } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'symbol' });
   const { data: valuation } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'valuation' });
   const { data: assetUrl } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'assetUrl' });
-  const { data: currentPrice } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'getPrice' });
-  const { data: ownerAddress } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'owner' });
+  const { data: currentPrice } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'getPrice', query: LIVE });
+  const { data: creatorAddress } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'creator' });
+  const { data: buyoutMinimum } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'minimumBuyoutOffer', query: LIVE });
   const { data: totalSupply } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'totalSupply' });
-  const { data: tradingActive, refetch: refetchActive } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'tradingActive' });
-  const { data: isSold, refetch: refetchSold } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'sold' });
-  // Phase 9 vesting reads. These functions only exist on the new contract;
-  // for legacy/old-deploy assets the read errors out and `data` is undefined,
-  // which we treat as "not locked" so the UI degrades gracefully.
+  const { data: tradingActive } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'tradingActive' });
+  const { data: isSold } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'sold' });
+  // Phase 9 vesting reads.
   const { data: creatorLocked } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'isCreatorLocked' });
   const { data: creatorUnlockAt } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'creatorUnlockTime' });
-  const { data: assetBalance, refetch: refetchAssetBal } = useReadContract({
+  const { data: assetBalance } = useReadContract({
     address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'balanceOf',
     args: [userAddress as `0x${string}`], query: { enabled: !!userAddress },
   });
 
   // ---- Currency reads ---------------------------------------------------
-  const { data: usdcBalance, refetch: refetchUsdcBal } = useReadContract({
+  const { data: usdcBalance } = useReadContract({
     address: MOCK_USDC_ADDRESS, abi: ERC20_ABI, functionName: 'balanceOf',
     args: [userAddress as `0x${string}`], query: { enabled: !!userAddress },
   });
-  const { data: usdcAllowance, refetch: refetchAllowance } = useReadContract({
+  const { data: usdcAllowance } = useReadContract({
     address: MOCK_USDC_ADDRESS, abi: ERC20_ABI, functionName: 'allowance',
     args: [userAddress as `0x${string}`, assetAddress], query: { enabled: !!userAddress },
   });
@@ -176,17 +186,14 @@ export default function AssetDetailsPage() {
 
   // ---- Writes -----------------------------------------------------------
   const { writeContract, isPending, data: hash, error: writeError } = useWriteContract();
-  const { data: receipt, isSuccess: txSuccess, isError: txError } = useWaitForTransactionReceipt({ hash });
+  const { data: receipt, isSuccess: txSuccess, error: txError } = useWaitForTransactionReceipt({ hash });
 
+  // A confirmed tx can change any on-chain value on this page (price, quotes,
+  // balances, buyout minimum), so refresh every contract read together.
+  const queryClient = useQueryClient();
   useEffect(() => {
-    if (txSuccess) {
-      refetchActive();
-      refetchAllowance();
-      refetchSold();
-      refetchAssetBal();
-      refetchUsdcBal();
-    }
-  }, [txSuccess, refetchActive, refetchAllowance, refetchSold, refetchAssetBal, refetchUsdcBal]);
+    if (txSuccess) queryClient.invalidateQueries({ queryKey: ['readContract'] });
+  }, [txSuccess, hash, queryClient]);
 
   // ---- Trade indexing + tx toasts ---------------------------------------
   // On a successful receipt we (a) toast the user with what happened and
@@ -269,33 +276,19 @@ export default function AssetDetailsPage() {
   // user-initiated cancel, not an error worth flagging.
   useEffect(() => {
     if (!writeError) return;
-    const msg = writeError.message.split('\n')[0];
-    if (!/rejected|denied|user rejected|user denied/i.test(msg)) {
-      toast.error(msg.slice(0, 160));
-    }
+    const msg = txErrorMessage(writeError);
+    if (!/rejected|denied/i.test(msg)) toast.error(msg);
   }, [writeError]);
   useEffect(() => {
-    if (txError) toast.error('Transaction failed.');
+    if (txError) toast.error(txErrorMessage(txError));
   }, [txError]);
 
   // ---- Derived values ---------------------------------------------------
-  const isCreator = !!userAddress && !!ownerAddress && userAddress.toLowerCase() === (ownerAddress as string).toLowerCase();
+  const isCreator = !!userAddress && !!creatorAddress && userAddress.toLowerCase() === (creatorAddress as string).toLowerCase();
   const priceNum = currentPrice ? parseFloat(formatEther(currentPrice as bigint)) : 0;
   const supplyNum = totalSupply ? parseFloat(formatEther(totalSupply as bigint)) : 1000;
   const marketCap = priceNum * supplyNum;
   const valuationNum = valuation ? parseFloat(formatEther(valuation as bigint)) : 0;
-
-  // Dynamic buyout price — mirrors TradeableAsset.initiateBuyout math:
-  // baseValuation = max(valuation, marketCap), then +25% premium.
-  const dynamicBuyoutPrice = useMemo(() => {
-    if (!valuation) return 0n;
-    let base = valuation as bigint;
-    if (tradingActive && currentPrice && totalSupply) {
-      const mc = ((currentPrice as bigint) * (totalSupply as bigint)) / parseEther('1');
-      if (mc > base) base = mc;
-    }
-    return (base * 125n) / 100n;
-  }, [valuation, tradingActive, currentPrice, totalSupply]);
 
   // ---- Loading state ----------------------------------------------------
   if (!name) {
@@ -346,6 +339,7 @@ export default function AssetDetailsPage() {
         <div className="col-span-12 lg:col-span-4 space-y-4">
           {isSold && (
             <CashOutPanel
+              userAddress={userAddress}
               assetBalance={assetBalance as bigint | undefined}
               symbol={symbol as string}
               writeContract={writeContract}
@@ -382,7 +376,7 @@ export default function AssetDetailsPage() {
           {!isSold && tradingActive && !isCreator && (
             <BuyoutPanel
               assetAddress={assetAddress}
-              dynamicBuyoutPrice={dynamicBuyoutPrice}
+              buyoutMinimum={buyoutMinimum}
               allowance={usdcAllowance as bigint | undefined}
               writeContract={writeContract}
               isPending={isPending}
@@ -794,6 +788,8 @@ function MLFairValueGauge({
 
 type WriteFn = ReturnType<typeof useWriteContract>['writeContract'];
 
+const MAX_SLIPPAGE_BPS = 5_000; // 50%
+
 function TradePanel({
   assetAddress, symbol, usdcBalance, assetBalance, allowance, writeContract, isPending,
   isCreator, creatorLocked, creatorUnlockAt,
@@ -806,9 +802,10 @@ function TradePanel({
   const [mode, setMode] = useState<'buy' | 'sell'>('buy');
   const [amount, setAmount] = useState('');
 
-  const userBal = mode === 'buy'
-    ? (usdcBalance ? parseFloat(formatEther(usdcBalance)) : 0)
-    : (assetBalance ? parseFloat(formatEther(assetBalance)) : 0);
+  const [slippage, setSlippage] = useState('1'); // percent
+
+  const userBalRaw = (mode === 'buy' ? usdcBalance : assetBalance) ?? 0n;
+  const userBal = parseFloat(formatEther(userBalRaw));
 
   // Phase 9 vesting: the creator's founder shares are frozen for sale until
   // the lockup elapses. This blocks the rug-pull (dumping on retail after a
@@ -830,6 +827,24 @@ function TradePanel({
   })();
   const needsApprove = mode === 'buy' ? (allowance ?? 0n) < parsedAmount : false;
 
+  // Slippage guard. The contract quotes the fill at the current price; we send
+  // the least we'll accept, and it reverts if the price moves past that.
+  const { data: quote } = useReadContract({
+    address: assetAddress, abi: REAL_WORLD_ASSET_ABI,
+    functionName: mode === 'buy' ? 'quoteBuy' : 'quoteSell',
+    args: [parsedAmount], query: { ...LIVE, enabled: parsedAmount > 0n },
+  });
+  const slippageBps = Math.round(parseFloat(slippage) * 100);
+  const slippageValid = slippageBps >= 0 && slippageBps <= MAX_SLIPPAGE_BPS; // false for NaN
+  const minOut = quote !== undefined && slippageValid
+    ? (quote * BigInt(10_000 - slippageBps)) / 10_000n
+    : undefined;
+  const fmtOut = (v: bigint | undefined) => {
+    if (v === undefined || parsedAmount === 0n) return '—';
+    const n = parseFloat(formatEther(v)).toLocaleString(undefined, { maximumFractionDigits: 4 });
+    return mode === 'buy' ? `${n} ${symbol}` : `$${n}`;
+  };
+
   function handleApprove() {
     writeContract({
       address: MOCK_USDC_ADDRESS,
@@ -839,13 +854,13 @@ function TradePanel({
     });
   }
   function handleTrade() {
-    if (!amount || parsedAmount === 0n) return;
+    if (parsedAmount === 0n || !minOut) return; // never trade without a floor
     if (mode === 'buy') {
       writeContract({
         address: assetAddress,
         abi: REAL_WORLD_ASSET_ABI,
         functionName: 'buyTokens',
-        args: [parsedAmount],
+        args: [parsedAmount, minOut],
       });
     } else {
       // For sell, the contract pulls tokens via _transfer(msg.sender →
@@ -855,7 +870,7 @@ function TradePanel({
         address: assetAddress,
         abi: REAL_WORLD_ASSET_ABI,
         functionName: 'sellTokens',
-        args: [parsedAmount],
+        args: [parsedAmount, minOut],
       });
     }
   }
@@ -910,12 +925,57 @@ function TradePanel({
         {[25, 50, 75, 100].map((p) => (
           <button
             key={p}
-            onClick={() => setAmount(((userBal * p) / 100).toFixed(2))}
+            onClick={() => setAmount(formatEther((userBalRaw * BigInt(p)) / 100n))}
             className="flex-1 text-[10px] py-1.5 rounded border border-zinc-800 hover:border-zinc-600 text-zinc-400 hover:text-white transition"
           >
             {p}%
           </button>
         ))}
+      </div>
+
+      {/* Quote + slippage tolerance */}
+      <div className="mb-5 space-y-2 text-[11px]">
+        <div className="flex justify-between">
+          <span className="text-zinc-500">You receive (est.)</span>
+          <span className="font-mono tabular-nums text-zinc-200">{fmtOut(quote)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-zinc-500">Minimum received</span>
+          <span className="font-mono tabular-nums text-zinc-200">{fmtOut(minOut)}</span>
+        </div>
+        <div className="flex items-center justify-between">
+          <label htmlFor="slippage" className="text-zinc-500">Slippage</label>
+          <div className="flex items-center gap-1.5">
+            {['0.5', '1', '3'].map((s) => (
+              <button
+                key={s}
+                onClick={() => setSlippage(s)}
+                className={`px-2 py-1 rounded border transition ${
+                  slippage === s ? 'border-zinc-500 text-white' : 'border-zinc-800 text-zinc-400 hover:border-zinc-600'
+                }`}
+              >
+                {s}%
+              </button>
+            ))}
+            <input
+              id="slippage"
+              type="number"
+              inputMode="decimal"
+              min={0}
+              max={MAX_SLIPPAGE_BPS / 100}
+              step={0.1}
+              value={slippage}
+              onChange={(e) => setSlippage(e.target.value)}
+              className={`w-14 bg-black border rounded px-2 py-1 text-right font-mono outline-none ${
+                slippageValid ? 'border-zinc-800 focus:border-zinc-600' : 'border-red-500/60'
+              }`}
+            />
+            <span className="text-zinc-500">%</span>
+          </div>
+        </div>
+        {!slippageValid && (
+          <p className="text-red-400">Enter a value from 0 to {MAX_SLIPPAGE_BPS / 100}%.</p>
+        )}
       </div>
 
       {/* Vesting lock banner — only when the creator tries to sell early. */}
@@ -932,7 +992,7 @@ function TradePanel({
       {/* CTA */}
       <button
         onClick={needsApprove ? handleApprove : handleTrade}
-        disabled={isPending || !amount || parsedAmount === 0n || sellBlockedByVesting}
+        disabled={isPending || parsedAmount === 0n || sellBlockedByVesting || (!needsApprove && !minOut)}
         className={`w-full py-3.5 rounded-lg font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed ${
           needsApprove
             ? 'bg-white text-black hover:bg-zinc-100'
@@ -1021,13 +1081,12 @@ function LaunchpadPanel({
 /* ══════════════════════════════════════════════════════════════════════ */
 
 function BuyoutPanel({
-  assetAddress, dynamicBuyoutPrice, allowance, writeContract, isPending,
+  assetAddress, buyoutMinimum, allowance, writeContract, isPending,
 }: {
-  assetAddress: `0x${string}`; dynamicBuyoutPrice: bigint;
+  assetAddress: `0x${string}`; buyoutMinimum: bigint | undefined;
   allowance: bigint | undefined; writeContract: WriteFn; isPending: boolean;
 }) {
-  const needsApprove = (allowance ?? 0n) < dynamicBuyoutPrice;
-  const buyoutUsd = parseFloat(formatEther(dynamicBuyoutPrice));
+  const needsApprove = buyoutMinimum !== undefined && (allowance ?? 0n) < buyoutMinimum;
 
   function handleApprove() {
     writeContract({
@@ -1036,9 +1095,10 @@ function BuyoutPanel({
     });
   }
   function handleBuyout() {
+    if (buyoutMinimum === undefined) return;
     writeContract({
       address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'initiateBuyout',
-      args: [dynamicBuyoutPrice],
+      args: [buyoutMinimum],
     });
   }
 
@@ -1053,7 +1113,7 @@ function BuyoutPanel({
       <div className="bg-black/40 rounded-lg p-3 mb-4 flex items-center justify-between">
         <span className="text-[10px] uppercase tracking-wider text-zinc-500">Buyout Price</span>
         <span className="text-base font-mono font-semibold tabular-nums">
-          {formatCompactUsd(buyoutUsd)}
+          {buyoutMinimum === undefined ? '—' : formatCompactUsd(parseFloat(formatEther(buyoutMinimum)))}
         </span>
       </div>
 
@@ -1068,7 +1128,7 @@ function BuyoutPanel({
       ) : (
         <button
           onClick={handleBuyout}
-          disabled={isPending}
+          disabled={isPending || buyoutMinimum === undefined}
           className="w-full py-3 rounded-lg bg-red-500 text-white font-semibold hover:bg-red-400 transition disabled:opacity-40"
         >
           {isPending ? 'Confirm…' : 'Execute Buyout'}
@@ -1083,12 +1143,21 @@ function BuyoutPanel({
 /* ══════════════════════════════════════════════════════════════════════ */
 
 function CashOutPanel({
-  assetBalance, symbol, writeContract, assetAddress, isPending,
+  userAddress, assetBalance, symbol, writeContract, assetAddress, isPending,
 }: {
-  assetBalance: bigint | undefined; symbol: string;
+  userAddress: `0x${string}` | undefined; assetBalance: bigint | undefined; symbol: string;
   writeContract: WriteFn; assetAddress: `0x${string}`; isPending: boolean;
 }) {
   const balanceNum = assetBalance ? parseFloat(formatEther(assetBalance)) : 0;
+
+  // Mirrors cashOut(): held shares, plus the pool payout owed to the creator.
+  // The creator can be owed money while holding zero shares.
+  const { data: cashPerToken } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'finalCashPerToken' });
+  const { data: poolShare } = useReadContract({
+    address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'buyoutShare',
+    args: [userAddress as `0x${string}`], query: { enabled: !!userAddress },
+  });
+  const payout = ((assetBalance ?? 0n) * (cashPerToken ?? 0n)) / 10n ** 18n + (poolShare ?? 0n);
 
   function handleCashOut() {
     writeContract({
@@ -1111,13 +1180,19 @@ function CashOutPanel({
           {balanceNum.toFixed(2)} {symbol}
         </span>
       </div>
+      <div className="bg-black/40 rounded-lg p-3 mb-4 flex items-center justify-between">
+        <span className="text-[10px] uppercase tracking-wider text-zinc-500">Your payout</span>
+        <span className="text-base font-mono font-semibold tabular-nums">
+          {formatCompactUsd(parseFloat(formatEther(payout)))}
+        </span>
+      </div>
 
       <button
         onClick={handleCashOut}
-        disabled={isPending || balanceNum === 0}
+        disabled={isPending || payout === 0n}
         className="w-full py-3 rounded-lg bg-emerald-500 text-black font-semibold hover:bg-emerald-400 transition disabled:opacity-40 disabled:cursor-not-allowed"
       >
-        {isPending ? 'Confirm…' : balanceNum > 0 ? 'Claim Share' : 'Nothing to claim'}
+        {isPending ? 'Confirm…' : payout > 0n ? 'Claim Share' : 'Nothing to claim'}
       </button>
     </div>
   );

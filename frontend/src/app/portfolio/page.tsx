@@ -90,7 +90,7 @@ function AssetRow({
   const { data: balance } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'balanceOf', args: [userAddress] });
   const { data: price } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'getPrice' });
   const { data: assetUrl } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'assetUrl' });
-  const { data: owner } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'owner' });
+  const { data: creator } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'creator' });
   const { data: valuation } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'valuation' });
 
   // ---- Thumbnail resolution (same heuristic as the AssetCard) ----------
@@ -127,7 +127,7 @@ function AssetRow({
   // Priority 2: creator baseline — if they OWN this asset, their cost per
   // share is the founder mint price = valuation / 1000.
   const isCreator =
-    !!owner && userAddress && userAddress.toLowerCase() === (owner as string).toLowerCase();
+    !!creator && userAddress && userAddress.toLowerCase() === (creator as string).toLowerCase();
   const valuationNum = valuation ? parseFloat(formatEther(valuation as bigint)) : 0;
   const creatorBaselinePerToken = isCreator && valuationNum > 0 ? valuationNum / 1000 : 0;
 

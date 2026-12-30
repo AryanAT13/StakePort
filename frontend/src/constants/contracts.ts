@@ -31,7 +31,12 @@ export const REAL_WORLD_ASSET_ABI = parseAbi([
   "function totalSupply() view returns (uint256)",
   "function allowance(address owner, address spender) view returns (uint256)",
   "function sold() view returns (bool)",
-  "function owner() view returns (address)",
+  // The founder. Never use owner() for this: ownership is transferable.
+  "function creator() view returns (address)",
+  // --- AMM quotes: the contract does the maths so the UI can't drift from it ---
+  "function quoteBuy(uint256 usdcInput) view returns (uint256)",
+  "function quoteSell(uint256 tokenInput) view returns (uint256)",
+  "function minimumBuyoutOffer() view returns (uint256)",
   // --- Phase 9: vesting + buyout/vault reads ---
   "function isCreatorLocked() view returns (bool)",
   "function creatorUnlockTime() view returns (uint256)",
@@ -43,15 +48,18 @@ export const REAL_WORLD_ASSET_ABI = parseAbi([
   "function SWAP_FEE_BPS() view returns (uint256)",
   // --- writes ---
   "function approve(address spender, uint256 amount) returns (bool)",
-  "function buyTokens(uint256 usdcInput) external",
-  "function sellTokens(uint256 tokenInput) external",
+  "function buyTokens(uint256 usdcInput, uint256 minSharesOut) external",
+  "function sellTokens(uint256 tokenInput, uint256 minUsdcOut) external",
   "function addLiquidity(uint256 tokenAmount) external",
   "function initiateBuyout(uint256 _offerAmount) external",
   "function cashOut() external",
   // --- buyout state ---
   "function buyoutProposed() view returns (bool)",
-  // --- events (used by the chart + activity feed) ---
+  // --- events (chart, activity feed, tx toasts) ---
   "event Traded(address indexed user, string action, uint256 amountIn, uint256 amountOut, uint256 newPrice)",
+  "event LiquidityAdded(uint256 tokens, uint256 usdc)",
+  "event BuyoutProposed(address indexed buyer, uint256 amount)",
+  "event CashedOut(address indexed tokenHolder, uint256 amount)",
 ]);
 
 export const ERC20_ABI = parseAbi([
