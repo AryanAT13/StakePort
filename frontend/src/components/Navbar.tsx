@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Plus, Sparkles } from 'lucide-react';
 import { LogoLockup } from '@/components/brand/Logo';
+import SessionSync from '@/components/SessionSync';
 
 /**
  * In-app nav — Phase 8.2.
@@ -98,6 +99,7 @@ export default function Navbar() {
           />
         </div>
       </div>
+      <SessionSync />
     </nav>
   );
 }

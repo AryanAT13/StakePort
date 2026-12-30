@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useReadContracts } from 'wagmi';
-import { formatEther, parseAbiItem } from 'viem';
+import { formatEther } from 'viem';
 import Link from 'next/link';
 import { Crown, Gem, PackageCheck, ArrowUpRight } from 'lucide-react';
 import { REAL_WORLD_ASSET_ABI } from '@/constants/contracts';
-import { getClientPublicClient } from '@/lib/clientChain';
+import { useAssetImages } from '@/hooks/useAssetImages';
 import { formatCompactUsd } from '@/lib/format';
 
 /**
@@ -24,23 +24,23 @@ import { formatCompactUsd } from '@/lib/format';
  *   HOLDER    (you held tokens)     → "Settled" + your payout (claimed or
  *                                      claimable).
  *
- * Realized proceeds are read from CashedOut events (so the figure survives
- * after the user claims and their on-chain balance zeroes) plus any still-
- * pending claim. The creator's cost basis is valuation/2 — the USDC they
+ * Realized proceeds are the verified claims in our database (so the figure
+ * survives after the user claims and their on-chain balance zeroes) plus any
+ * still-pending claim. If a claim was made outside the app we have no record, and
+ * say so rather than show a loss. The creator's cost basis is valuation/2 — the USDC they
  * seeded the pool with at launch.
  */
-
-const PLACEHOLDER = 'https://placehold.co/600x600/0a0a0a/27272a?text=%E2%97%87';
-const client = getClientPublicClient();
 
 type Role = 'acquirer' | 'founder' | 'holder' | null;
 
 function VaultCard({
   assetAddress,
   userAddress,
+  claimedAmount,
 }: {
   assetAddress: `0x${string}`;
   userAddress: `0x${string}`;
+  claimedAmount: number;
 }) {
   const { data, isLoading } = useReadContracts({
     contracts: [
@@ -57,9 +57,6 @@ function VaultCard({
     ],
   });
 
-  const [thumb, setThumb] = useState<string>(PLACEHOLDER);
-  const [claimedAmount, setClaimedAmount] = useState<number>(0);
-
   const sold = data?.[0]?.result as boolean | undefined;
   const buyoutBuyer = data?.[1]?.result as string | undefined;
   const creator = data?.[2]?.result as string | undefined;
@@ -70,6 +67,8 @@ function VaultCard({
   const finalCashPerToken = data?.[7]?.result as bigint | undefined;
   const tokenBalance = data?.[8]?.result as bigint | undefined;
   const buyoutShareRaw = data?.[9]?.result as bigint | undefined;
+
+  const [thumb] = useAssetImages(assetUrl);
 
   // Determine role.
   const isAcquirer = !!buyoutBuyer && buyoutBuyer.toLowerCase() === userAddress.toLowerCase();
@@ -85,49 +84,6 @@ function VaultCard({
     else if (isFounder) role = 'founder';
     else if (pendingClaim > 0 || claimedAmount > 0) role = 'holder';
   }
-
-  // Resolve thumbnail.
-  useEffect(() => {
-    if (!assetUrl) return;
-    const url = assetUrl;
-    if (!url.startsWith('http')) {
-      setThumb(url.includes(',') ? url.split(',')[0]!.trim() : PLACEHOLDER);
-      return;
-    }
-    let cancelled = false;
-    (async () => {
-      try {
-        const r = await fetch(url);
-        const ct = r.headers.get('content-type') || '';
-        if (ct.includes('json')) {
-          const j = (await r.json()) as { images?: string[] };
-          if (!cancelled) setThumb(j.images?.[0] ?? PLACEHOLDER);
-        } else if (!cancelled) setThumb(url);
-      } catch {/* keep placeholder */}
-    })();
-    return () => { cancelled = true; };
-  }, [assetUrl]);
-
-  // Pull CashedOut total for this user so realized profit survives claiming.
-  useEffect(() => {
-    if (!sold) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const logs = await client.getLogs({
-          address: assetAddress,
-          event: parseAbiItem('event CashedOut(address indexed tokenHolder, uint256 amount)'),
-          args: { tokenHolder: userAddress },
-          fromBlock: 'earliest',
-          toBlock: 'latest',
-        });
-        if (cancelled) return;
-        const total = logs.reduce((sum, l) => sum + parseFloat(formatEther(l.args.amount as bigint)), 0);
-        setClaimedAmount(total);
-      } catch {/* non-fatal */}
-    })();
-    return () => { cancelled = true; };
-  }, [assetAddress, userAddress, sold]);
 
   if (isLoading) {
     return <div className="panel h-40 animate-pulse" />;
@@ -171,6 +127,7 @@ function VaultCard({
   if (role === 'founder') {
     const initialInvestment = valuationNum / 2; // USDC seeded at launch
     const totalProceeds = claimedAmount + pendingClaim;
+    const known = totalProceeds > 0;
     const realizedProfit = totalProceeds - initialInvestment;
     const profitPositive = realizedProfit >= 0;
     return (
@@ -191,12 +148,12 @@ function VaultCard({
           <div className="mt-4 pt-4 border-t border-zinc-900 grid grid-cols-2 gap-3">
             <div>
               <p className="text-[10px] uppercase tracking-[0.18em] text-zinc-500 mb-1">Proceeds</p>
-              <p className="font-mono font-semibold text-white tabular-nums text-sm">{formatCompactUsd(totalProceeds)}</p>
+              <p className="font-mono font-semibold text-white tabular-nums text-sm">{known ? formatCompactUsd(totalProceeds) : '—'}</p>
             </div>
             <div>
               <p className="text-[10px] uppercase tracking-[0.18em] text-zinc-500 mb-1">Realized Profit</p>
-              <p className={`font-mono font-semibold tabular-nums text-sm ${profitPositive ? 'text-emerald-400' : 'text-red-400'}`}>
-                {profitPositive ? '+' : ''}{formatCompactUsd(realizedProfit)}
+              <p className={`font-mono font-semibold tabular-nums text-sm ${!known ? 'text-zinc-500' : profitPositive ? 'text-emerald-400' : 'text-red-400'}`}>
+                {known ? `${profitPositive ? '+' : ''}${formatCompactUsd(realizedProfit)}` : '—'}
               </p>
             </div>
           </div>
@@ -243,9 +200,12 @@ function VaultCard({
 export default function VaultSection({
   assets,
   userAddress,
+  claimed,
 }: {
   assets: `0x${string}`[];
   userAddress: `0x${string}`;
+  /** USDC already claimed per asset (lowercase address), from verified records. */
+  claimed: Record<string, number>;
 }) {
   // Cheap pre-scan: read `sold` for all assets in one multicall, only mount
   // VaultCards for the sold ones (keeps the heavy per-card reads minimal).
@@ -279,7 +239,7 @@ export default function VaultSection({
           this grid only fills with the user's actual vault holdings. */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {soldAssets.map((a) => (
-          <VaultCard key={a} assetAddress={a} userAddress={userAddress} />
+          <VaultCard key={a} assetAddress={a} userAddress={userAddress} claimedAmount={claimed[a.toLowerCase()] ?? 0} />
         ))}
       </div>
     </div>

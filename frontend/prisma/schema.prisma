@@ -31,8 +31,8 @@ model User {
   displayName   String?
   avatarUrl     String?
   ageConfirmed  Boolean   @default(false)
-  interests     String?   // JSON-encoded string[] — kept as text for portability
-  riskProfile   String?   // 'conservative' | 'moderate' | 'aggressive'
+  interests     String? // JSON-encoded string[] — kept as text for portability
+  riskProfile   String? // 'conservative' | 'moderate' | 'aggressive'
   onboardedAt   DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
@@ -57,7 +57,7 @@ model AssetMetadata {
   fairValue         Float?
   fairValueCategory String?
   fairValueStatus   String?
-  fairValueRaw      String?   // full JSON snapshot for audit / debugging
+  fairValueRaw      String? // full JSON snapshot for audit / debugging
   fairValueAt       DateTime?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
@@ -65,18 +65,51 @@ model AssetMetadata {
   @@index([contractAddress])
 }
 
-// We index every Traded event into the DB so portfolio P&L can be calculated
-// without re-scanning the chain on every page load. Writes are idempotent on
-// txHash so re-running an indexer is safe.
+// One row per on-chain event, written only after the server has read the
+// transaction receipt itself (lib/verifyTrade.ts). Charts, volume, activity and
+// P&L all read from here instead of scanning logs, which Sepolia RPCs refuse
+// beyond a small block range.
+model VerifiedTrade {
+  txHash          String
+  logIndex        Int
+  walletAddress   String // lowercase, taken from the event
+  contractAddress String // lowercase, always one of our factory's assets
+  action          String // 'BUY' | 'SELL' | 'CASHOUT'
+  tokenAmount     String // decimal strings, exact to 18 places
+  usdcAmount      String
+  priceAfter      String // spot price, or payout per share for CASHOUT
+  blockNumber     Int
+  timestamp       DateTime // block time
+  createdAt       DateTime @default(now())
+
+  // A batched transaction can hold several trades, so txHash alone is not unique.
+  @@id([txHash, logIndex])
+  @@index([walletAddress, timestamp])
+  @@index([contractAddress, blockNumber])
+  @@index([timestamp])
+}
+
+// Fixed-window request counters. In Postgres because every Vercel instance has
+// its own memory, so in-process counters would not add up.
+model RateLimit {
+  key     String   @id
+  count   Int
+  resetAt DateTime
+
+  @@index([resetAt])
+}
+
+// LEGACY, unused. These rows were sent by browsers and never checked against the
+// chain, so nothing reads them. Kept only so `db push` doesn't drop user data.
 model Trade {
   id              String   @id @default(cuid())
-  userId          String?  // null = wallet we haven't seen a profile for yet
+  userId          String? // null = wallet we haven't seen a profile for yet
   user            User?    @relation(fields: [userId], references: [id])
   walletAddress   String
   contractAddress String
   txHash          String   @unique
-  action          String   // 'BUY' | 'SELL'
-  tokenAmount     String   // decimal string — bigint-safe across JSON
+  action          String // 'BUY' | 'SELL'
+  tokenAmount     String // decimal string — bigint-safe across JSON
   usdcAmount      String
   priceAfter      String
   blockNumber     Int
@@ -87,8 +120,8 @@ model Trade {
   @@index([contractAddress])
 }
 
-// Short-lived SIWE nonces. We delete on use; a sweep job can prune anything
-// older than ~10 minutes.
+// Short-lived SIWE nonces. Deleted on use, rejected after 10 minutes, and expired
+// ones are swept whenever a new nonce is issued.
 model AuthNonce {
   nonce     String   @id
   createdAt DateTime @default(now())

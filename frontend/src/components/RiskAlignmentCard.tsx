@@ -1,8 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useAccount } from 'wagmi';
+import { useQuery } from '@tanstack/react-query';
 import { ShieldCheck, ShieldAlert, ShieldX, Cpu } from 'lucide-react';
 import { useSession } from '@/hooks/useSession';
+import { apiWrite, readJson } from '@/lib/apiClient';
 
 /**
  * Risk Alignment card — Phase 9, Task 3.
@@ -83,50 +85,38 @@ const ALIGN_CONFIG: Record<
 export default function RiskAlignmentCard({
   assetAddress,
   isCreator,
+  ready,
+  category,
 }: {
   assetAddress: `0x${string}`;
   isCreator: boolean;
+  /** False until we know who created the asset and the oracle has answered. */
+  ready: boolean;
+  /** The oracle's category. It drives the score, so a new one means a new score. */
+  category: string | null;
 }) {
   const { user, loading } = useSession();
-  const [data, setData] = useState<Data | null>(null);
-  const [state, setState] = useState<'loading' | 'ready' | 'hidden'>('loading');
+  const { address } = useAccount();
+  const profile = user?.riskProfile;
 
-  useEffect(() => {
-    if (loading) return;
-    // Buyer-only feature; also needs a declared profile to compare against.
-    if (isCreator || !user?.riskProfile) {
-      setState('hidden');
-      return;
-    }
+  // Waiting for `ready` matters: before the oracle has categorised the asset, the
+  // engine would score it as "general" and show a figure that then changes.
+  const { data, isError } = useQuery({
+    queryKey: ['risk', assetAddress, profile, category, address],
+    queryFn: async () =>
+      readJson<Data>(
+        await apiWrite('/api/ai/risk-alignment', address, { address: assetAddress, profile }),
+        'Risk score unavailable'
+      ),
+    enabled: ready && !isCreator && !!profile && !!address,
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
 
-    let cancelled = false;
-    setState('loading');
-    (async () => {
-      try {
-        const res = await fetch('/api/ai/risk-alignment', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ address: assetAddress, profile: user.riskProfile }),
-        });
-        if (cancelled) return;
-        if (!res.ok) {
-          setState('hidden');
-          return;
-        }
-        const j = (await res.json()) as Data;
-        setData(j);
-        setState('ready');
-      } catch {
-        if (!cancelled) setState('hidden');
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [assetAddress, user, loading, isCreator]);
+  // Buyer-only, and it needs a declared profile to compare against.
+  if (isCreator || isError || (!loading && (!profile || !address))) return null;
 
-  if (state === 'hidden') return null;
-
-  if (state === 'loading' || !data) {
+  if (!data) {
     return (
       <div className="panel p-5 animate-pulse">
         <div className="flex items-center gap-4">

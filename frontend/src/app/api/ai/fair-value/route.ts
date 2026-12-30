@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { callAiEngine, publicStatus } from "@/lib/aiEngine";
+import { requireUser } from "@/lib/apiGuard";
 import { toFairValueEstimate, type EngineFairValue } from "@/lib/fairValue";
 import { normalizeAddress, resolveAsset } from "@/lib/assetMetadata";
 
@@ -44,7 +45,7 @@ function fromCache(row: CachedRow) {
 }
 
 export async function POST(req: NextRequest) {
-  const body = (await req.json().catch(() => null)) as { address?: string; force?: boolean } | null;
+  const body = (await req.json().catch(() => null)) as { address?: string } | null;
   const address = body?.address ? normalizeAddress(body.address) : null;
   if (!address) return NextResponse.json({ error: "Invalid address" }, { status: 400 });
 
@@ -56,8 +57,17 @@ export async function POST(req: NextRequest) {
     cached.fairValueAt &&
     Date.now() - cached.fairValueAt.getTime() < TTL_HOURS * 3600_000;
 
-  if (cached && fresh && !body?.force) {
+  if (cached && fresh) {
     return NextResponse.json(fromCache(cached));
+  }
+
+  // Refreshing costs a paid search, so it needs a signed-in user under the limit.
+  // Everyone else still gets the last known value, if there is one.
+  const { error } = await requireUser(req, "fairValue");
+  if (error) {
+    return cached?.fairValue != null
+      ? NextResponse.json({ ...fromCache(cached), stale: true })
+      : error;
   }
 
   const asset = await resolveAsset(address);

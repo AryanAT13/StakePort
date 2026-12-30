@@ -1,40 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { callAiEngine, publicStatus } from "@/lib/aiEngine";
+import { requireUser } from "@/lib/apiGuard";
 import { normalizeAddress, resolveAsset } from "@/lib/assetMetadata";
 
 /**
  * Generate (or fetch the cached) AI prospectus for an asset.
  *
  * Proxy contract:
- *   POST { address: 0x..., force?: boolean }
+ *   POST { address: 0x... }
  *   -> { prospectus, model, generatedAt, cached }
  *
  * Caching strategy:
- *   - Prospectus is deterministic per (image + description + name) tuple, so
- *     we cache forever and only regenerate when ?force=true is passed (used
- *     by the create flow if the seller edits their listing).
+ *   - The listing's name, image and description never change on-chain, so we
+ *     cache forever. Anyone may read the cached copy. Generating one costs an
+ *     LLM call, so that needs a signed-in user.
  *   - The first asset-detail page view triggers generation, so existing
  *     on-chain assets get backfilled lazily.
  */
 export async function POST(req: NextRequest) {
-  const body = (await req.json().catch(() => null)) as { address?: string; force?: boolean } | null;
+  const body = (await req.json().catch(() => null)) as { address?: string } | null;
   const address = body?.address ? normalizeAddress(body.address) : null;
   if (!address) return NextResponse.json({ error: "Invalid address" }, { status: 400 });
 
   const cacheKey = address.toLowerCase();
 
-  if (!body?.force) {
-    const cached = await prisma.assetMetadata.findUnique({ where: { contractAddress: cacheKey } });
-    if (cached?.prospectus) {
-      return NextResponse.json({
-        prospectus: cached.prospectus,
-        model: cached.prospectusModel,
-        generatedAt: cached.prospectusAt,
-        cached: true,
-      });
-    }
+  const cached = await prisma.assetMetadata.findUnique({ where: { contractAddress: cacheKey } });
+  if (cached?.prospectus) {
+    return NextResponse.json({
+      prospectus: cached.prospectus,
+      model: cached.prospectusModel,
+      generatedAt: cached.prospectusAt,
+      cached: true,
+    });
   }
+
+  const { error } = await requireUser(req, "prospectus");
+  if (error) return error;
 
   const asset = await resolveAsset(address);
   if (!asset.images.length && !asset.description) {

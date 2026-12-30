@@ -95,7 +95,7 @@ Every asset travels the same path — predictable for sellers, transparent for t
 | 5 | **Creator Vesting** | Founder shares are locked from selling for 60 days (anti-rug) — but a hostile buyout still liquidates them in full. |
 | 6 | **The Vault** | Post-buyout, settled assets get a home: "100% Acquired · Physical Ownership" for buyers, "Sold / Liquidated" + realized profit for creators. |
 | 7 | **Portfolio P&L** | Real cost-basis tracking (incl. founder baseline), an unrealized-P&L sparkline, top/bottom movers, and an allocation breakdown. |
-| 8 | **SIWE Auth** | Sign-In With Ethereum + JWT session — gasless signature, no passwords. |
+| 8 | **SIWE Auth** | Sign-In With Ethereum + JWT session — gasless signature, no passwords. Bound to this domain, and each request expires after 10 minutes. |
 
 ---
 
@@ -196,6 +196,8 @@ TradeableAsset — Phase 9
 
 The Next.js app is the orchestrator. The browser talks to the chain directly (wagmi/viem) for trades; server API routes talk **server-to-server** to Postgres (cache), the Python engine (AI/ML), and external services (LLM, SerpAPI, Pinata). All expensive AI/ML results are cached in Postgres so page loads don't re-burn credits.
 
+Price charts, volume, activity and P&L read from Postgres too. After a trade the browser sends only the transaction hash. The server reads the receipt itself, checks the contract came from our factory and the trader is the signed-in wallet, and stores the amounts found on-chain. Trades made outside the app aren't recorded, though the live price still reflects them.
+
 ---
 
 ## Tech Stack
@@ -258,7 +260,19 @@ npm run dev                            # → http://localhost:3000
 | `AI_ENGINE_URL` | The FastAPI service URL |
 | `INTERNAL_API_KEY` | Shared secret for the AI engine. Same value in both `.env` files |
 
+`GEMINI_API_KEY` and `SERPAPI_KEY` belong to the AI engine only (`ai-engine/.env`).
+
 > Full list + production values are documented in [`frontend/.env.example`](frontend/.env.example).
+
+### Tests
+
+```bash
+cd contracts && npm test
+cd ai-engine && pip install -r requirements-dev.txt && pytest
+cd frontend  && npm test && npm run typecheck && npm run lint && npm run build
+```
+
+GitHub Actions runs all of these on every push and pull request ([`ci.yml`](.github/workflows/ci.yml)).
 
 ---
 

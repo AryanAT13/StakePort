@@ -21,6 +21,7 @@ import { formatEther } from 'viem';
 import { Plus } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import AssetCard from '@/components/AssetCard';
+import ErrorBoundary from '@/components/ErrorBoundary';
 import MarketPulse from '@/components/MarketPulse';
 import PortfolioValue from '@/components/PortfolioValue';
 import RecentActivity from '@/components/RecentActivity';
@@ -198,7 +199,9 @@ export default function MarketsPage() {
     <main className="relative min-h-screen text-white">
       <PageAtmosphere tone="cyan" />
       <Navbar />
-      <MarketPulse />
+      <ErrorBoundary>
+        <MarketPulse />
+      </ErrorBoundary>
 
       <div className="relative z-10 max-w-7xl mx-auto px-6 py-10 md:py-12">
         {/* Greeting + page CTA */}
@@ -290,7 +293,9 @@ export default function MarketsPage() {
           </div>
 
           <div className="lg:col-span-1">
-            <RecentActivity />
+            <ErrorBoundary>
+              <RecentActivity />
+            </ErrorBoundary>
           </div>
         </div>
       </div>

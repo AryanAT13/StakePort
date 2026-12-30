@@ -1,163 +1,117 @@
 'use client';
 
-// Portfolio — Phase 8.
+// Portfolio.
 //
-// Changes vs Phase 7:
-//   - CREATOR P&L FIX. When the user is the asset's owner (i.e. they
-//     minted it), we use the founder baseline as their cost-per-share:
-//         avgBuy = valuation / 1000  (1000 = initial mint amount)
-//     This is what the contract used to issue them their founder bag,
-//     so it's the right floor to measure their unrealised P&L against.
-//   - P&L SPARKLINE. The Unrealised P&L card now draws a recharts
-//     mini-chart from the user's indexed trade history.
-//   - TOP / BOTTOM PERFORMER chips. Surfaces extreme P&L positions so
-//     traders see their winners and laggards without reading the table.
-//   - ALLOCATION strip. A compact horizontal stack showing the user's
-//     positions as % of total value, colour-cycled.
-//
-// Methodology for the sparkline:
-//   running portfolio value = Σ (holdings[asset] × lastKnownPrice[asset])
-//   running cost basis      = Σ buy USDC − Σ sell USDC
-//   pnl                     = value − cost basis
-// We can only sample at trade timestamps (no price feed between trades),
-// so the curve is a piecewise-linear approximation. Good enough for a
-// portfolio-level visualisation, not a tax statement.
+// Trades come from our database, where every row was verified on-chain by the
+// server. Balances and prices are read live from the chain. The maths (average
+// cost, founder shares, P&L history) lives in lib/portfolio.ts.
 
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useQuery } from '@tanstack/react-query';
 import { useAccount, useReadContract } from 'wagmi';
 import { formatEther } from 'viem';
 import Link from 'next/link';
 import { ArrowUpRight, TrendingUp, TrendingDown } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import PageAtmosphere from '@/components/PageAtmosphere';
-import PnLSparkline, { Point } from '@/components/PnLSparkline';
+import PnLSparkline from '@/components/PnLSparkline';
 import VaultSection from '@/components/VaultSection';
 import { useSession } from '@/hooks/useSession';
+import { useAssetImages } from '@/hooks/useAssetImages';
+import { useSharePrice } from '@/hooks/useSharePrice';
 import {
   ASSET_FACTORY_ADDRESS,
   ASSET_FACTORY_ABI,
   REAL_WORLD_ASSET_ABI,
 } from '@/constants/contracts';
 import { formatCompactUsd } from '@/lib/format';
+import {
+  buildPositions,
+  claimedByAsset,
+  costBasis as computeCostBasis,
+  pnlHistory,
+  type LedgerTrade,
+  type Position,
+} from '@/lib/portfolio';
 
-const PLACEHOLDER = 'https://placehold.co/600x600/0a0a0a/27272a?text=%E2%97%87';
+const NO_TRADES: LedgerTrade[] = [];
 
 // Distinct colours for the allocation bar — cycled by index.
 const ALLOC_COLORS = [
   '#60a5fa', '#34d399', '#fbbf24', '#a78bfa', '#f472b6', '#fb923c', '#22d3ee',
 ];
 
-type Trade = {
-  contractAddress: string;
-  action: 'BUY' | 'SELL';
-  tokenAmount: string;
-  usdcAmount: string;
-  priceAfter: string;
-  timestamp: string;
-};
-
-type TradedPosition = {
-  avgBuyPrice: number; // USDC per token, weighted by amount
-  totalUsdcSpent: number;
-  totalTokensBought: number;
-};
-
 type RowReport = {
   name: string;
   symbol: string;
+  price: number;
   value: number;
   costBasis: number;
   pnl: number | null;
   pnlPct: number | null;
 };
 
-/** Single holdings row. Self-fetches on-chain data; takes a traded position
- *  prop, plus a creatorBaselinePerToken used when the user is the owner. */
+/** Single holdings row. Reads its own on-chain data and reports it upwards. */
 function AssetRow({
   assetAddress,
   userAddress,
-  tradedPosition,
+  position,
   onReport,
 }: {
   assetAddress: `0x${string}`;
   userAddress: `0x${string}`;
-  tradedPosition?: TradedPosition;
+  position?: Position;
   onReport: (addr: string, r: RowReport | null) => void;
 }) {
   const { data: name } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'assetName' });
   const { data: symbol } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'symbol' });
   const { data: balance } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'balanceOf', args: [userAddress] });
-  const { data: price } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'getPrice' });
+  const { sold, price: sharePrice } = useSharePrice(assetAddress);
   const { data: assetUrl } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'assetUrl' });
   const { data: creator } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'creator' });
   const { data: valuation } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'valuation' });
 
-  // ---- Thumbnail resolution (same heuristic as the AssetCard) ----------
-  const [thumb, setThumb] = useState<string>(PLACEHOLDER);
-  useEffect(() => {
-    if (!assetUrl) return;
-    const url = assetUrl as string;
-    if (!url.startsWith('http')) {
-      setThumb(url.includes(',') ? url.split(',')[0]!.trim() : PLACEHOLDER);
-      return;
-    }
-    let cancelled = false;
-    (async () => {
-      try {
-        const r = await fetch(url);
-        const ct = r.headers.get('content-type') || '';
-        if (ct.includes('json')) {
-          const j = (await r.json()) as { images?: string[] };
-          if (!cancelled) setThumb(j.images?.[0] ?? PLACEHOLDER);
-        } else if (!cancelled) {
-          setThumb(url);
-        }
-      } catch {/* keep placeholder */}
-    })();
-    return () => { cancelled = true; };
-  }, [assetUrl]);
+  const [thumb] = useAssetImages(assetUrl);
 
   const userBalance = balance ? parseFloat(formatEther(balance as bigint)) : 0;
-  const currentPrice = price ? parseFloat(formatEther(price as bigint)) : 0;
+  const currentPrice = sharePrice ?? 0;
   const value = userBalance * currentPrice;
 
-  // ---- Cost-basis resolution -------------------------------------------
-  // Priority 1: indexed traded position (we've tracked their actual buys).
-  // Priority 2: creator baseline — if they OWN this asset, their cost per
-  // share is the founder mint price = valuation / 1000.
   const isCreator =
     !!creator && userAddress && userAddress.toLowerCase() === (creator as string).toLowerCase();
   const valuationNum = valuation ? parseFloat(formatEther(valuation as bigint)) : 0;
-  const creatorBaselinePerToken = isCreator && valuationNum > 0 ? valuationNum / 1000 : 0;
 
-  const tradedAvg = tradedPosition?.avgBuyPrice ?? 0;
-  const effectiveAvgBuy = tradedAvg > 0 ? tradedAvg : creatorBaselinePerToken;
-
-  const hasCostBasis = effectiveAvgBuy > 0;
-  const costBasis = hasCostBasis ? effectiveAvgBuy * userBalance : 0;
-  const pnl = hasCostBasis ? (currentPrice - effectiveAvgBuy) * userBalance : null;
-  const pnlPct = hasCostBasis ? ((currentPrice - effectiveAvgBuy) / effectiveAvgBuy) * 100 : null;
+  const knownCost = computeCostBasis(
+    userBalance,
+    position,
+    isCreator && valuationNum > 0 ? valuationNum / 1000 : null
+  );
+  const hasCostBasis = knownCost !== null && knownCost > 0;
+  const costBasis = hasCostBasis ? knownCost : 0;
+  const pnl = hasCostBasis ? value - costBasis : null;
+  const pnlPct = hasCostBasis ? ((value - costBasis) / costBasis) * 100 : null;
   const pnlPositive = (pnl ?? 0) >= 0;
 
   // Report up so the parent can roll totals + find best/worst.
   useEffect(() => {
-    if (!balance || (balance as bigint) === 0n || !name) {
+    if (!balance || (balance as bigint) === 0n || !name || sharePrice === undefined) {
       onReport(assetAddress, null);
       return;
     }
     onReport(assetAddress, {
       name: name as string,
       symbol: (symbol as string) ?? '',
+      price: currentPrice,
       value,
       costBasis,
       pnl,
       pnlPct,
     });
-  }, [assetAddress, balance, name, symbol, value, costBasis, pnl, pnlPct, onReport]);
+  }, [assetAddress, balance, name, symbol, sharePrice, currentPrice, value, costBasis, pnl, pnlPct, onReport]);
 
   if (!balance || (balance as bigint) === 0n) return null;
-  if (!name) return null;
+  if (!name || sharePrice === undefined) return null;
 
   return (
     <tr className="border-t border-zinc-900 hover:bg-white/[0.015] transition group">
@@ -183,13 +137,14 @@ function AssetRow({
         <div className="text-sm font-mono text-zinc-200 tabular-nums">{userBalance.toFixed(2)}</div>
         {hasCostBasis && (
           <div className="text-[10px] text-zinc-600 mt-0.5 font-mono tabular-nums">
-            avg ${effectiveAvgBuy.toFixed(2)}
+            avg ${(costBasis / userBalance).toFixed(2)}
           </div>
         )}
       </td>
 
       <td className="py-4 px-5 text-right text-sm font-mono text-zinc-200 tabular-nums">
         ${currentPrice.toFixed(2)}
+        {sold && <div className="text-[10px] text-zinc-500 mt-0.5 font-sans">buyout payout</div>}
       </td>
 
       <td className="py-4 px-5 text-right">
@@ -206,7 +161,7 @@ function AssetRow({
           href={`/asset/${assetAddress}`}
           className="inline-flex items-center gap-1 text-xs text-zinc-400 group-hover:text-white transition px-3 py-1.5 rounded-full border border-zinc-800 group-hover:border-zinc-600"
         >
-          Trade
+          {sold ? 'Claim' : 'Trade'}
           <ArrowUpRight className="w-3 h-3" />
         </Link>
       </td>
@@ -236,71 +191,19 @@ export default function Portfolio() {
   });
   const assets = useMemo(() => (assetList as `0x${string}`[] | undefined) ?? [], [assetList]);
 
-  // ---- Trades + traded positions ---------------------------------------
-  const [trades, setTrades] = useState<Trade[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    fetch('/api/trades', { credentials: 'include' })
-      .then((r) => r.json())
-      .then((j: { trades: Trade[] }) => { if (!cancelled) setTrades(j.trades ?? []); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, []);
-
-  const tradedPositions = useMemo<Record<string, TradedPosition>>(() => {
-    const map: Record<string, TradedPosition> = {};
-    for (const t of trades) {
-      const k = t.contractAddress.toLowerCase();
-      if (!map[k]) map[k] = { avgBuyPrice: 0, totalUsdcSpent: 0, totalTokensBought: 0 };
-      const usdc = parseFloat(t.usdcAmount);
-      const tokens = parseFloat(t.tokenAmount);
-      if (t.action === 'BUY') {
-        map[k].totalUsdcSpent += usdc;
-        map[k].totalTokensBought += tokens;
-      }
-    }
-    for (const k of Object.keys(map)) {
-      const p = map[k];
-      if (p && p.totalTokensBought > 0) {
-        p.avgBuyPrice = p.totalUsdcSpent / p.totalTokensBought;
-      }
-    }
-    return map;
-  }, [trades]);
-
-  // ---- Sparkline data from trade history --------------------------------
-  // Replay every trade chronologically tracking holdings and last-known
-  // price per asset; emit (timestamp, value, pnl) at each fill.
-  const sparkPoints = useMemo<Point[]>(() => {
-    if (trades.length === 0) return [];
-    const sorted = [...trades].sort(
-      (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
-    );
-    const holdings: Record<string, number> = {};
-    const lastPrice: Record<string, number> = {};
-    let costBasis = 0;
-    const out: Point[] = [];
-    for (const t of sorted) {
-      const k = t.contractAddress.toLowerCase();
-      const tokens = parseFloat(t.tokenAmount);
-      const usdc = parseFloat(t.usdcAmount);
-      const price = parseFloat(t.priceAfter);
-      if (t.action === 'BUY') {
-        holdings[k] = (holdings[k] ?? 0) + tokens;
-        costBasis += usdc;
-      } else {
-        holdings[k] = (holdings[k] ?? 0) - tokens;
-        costBasis -= usdc;
-      }
-      lastPrice[k] = price;
-      let value = 0;
-      for (const a of Object.keys(holdings)) {
-        value += (holdings[a] ?? 0) * (lastPrice[a] ?? 0);
-      }
-      out.push({ t: new Date(t.timestamp).getTime(), value, pnl: value - costBasis });
-    }
-    return out;
-  }, [trades]);
+  // ---- Verified trades --------------------------------------------------
+  const { data: trades = NO_TRADES } = useQuery({
+    queryKey: ['trades', 'mine', user?.walletAddress],
+    queryFn: async () => {
+      const res = await fetch('/api/trades', { credentials: 'include' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return ((await res.json()) as { trades: LedgerTrade[] }).trades;
+    },
+    // Someone else's cost basis must never be applied to this wallet's balances.
+    enabled: !!user && user.walletAddress === address?.toLowerCase(),
+  });
+  const positions = useMemo(() => buildPositions(trades), [trades]);
+  const claimed = useMemo(() => claimedByAsset(trades), [trades]);
 
   // ---- Row reports -----------------------------------------------------
   const [reports, setReports] = useState<Record<string, RowReport>>({});
@@ -317,6 +220,7 @@ export default function Portfolio() {
         const existing = prev[k];
         if (
           existing &&
+          existing.price === r.price &&
           existing.value === r.value &&
           existing.costBasis === r.costBasis &&
           existing.pnl === r.pnl &&
@@ -327,11 +231,18 @@ export default function Portfolio() {
     []
   );
 
+  const sparkPoints = useMemo(
+    () => pnlHistory(trades, Object.fromEntries(Object.entries(reports).map(([k, r]) => [k, r.price]))),
+    [trades, reports]
+  );
+
   // ---- Roll-ups for KPIs + chips ---------------------------------------
   const reportList = Object.entries(reports);
   const totalValue = reportList.reduce((sum, [, r]) => sum + r.value, 0);
   const totalCostBasis = reportList.reduce((sum, [, r]) => sum + r.costBasis, 0);
-  const totalPnl = totalCostBasis > 0 ? totalValue - totalCostBasis : null;
+  // Only positions whose cost is known. Shares received as a transfer have none,
+  // and counting their full value as profit would be wrong.
+  const totalPnl = totalCostBasis > 0 ? reportList.reduce((sum, [, r]) => sum + (r.pnl ?? 0), 0) : null;
   const totalPnlPct = totalCostBasis > 0 && totalPnl !== null ? (totalPnl / totalCostBasis) * 100 : null;
   const positionCount = reportList.length;
 
@@ -462,7 +373,7 @@ export default function Portfolio() {
                   key={addr}
                   assetAddress={addr}
                   userAddress={address}
-                  tradedPosition={tradedPositions[addr.toLowerCase()]}
+                  position={positions[addr.toLowerCase()]}
                   onReport={handleReport}
                 />
               ))}
@@ -489,13 +400,13 @@ export default function Portfolio() {
 
         {positionCount > 0 && totalCostBasis === 0 && (
           <p className="text-[11px] text-zinc-600 mt-4 font-mono">
-            P&L appears once you trade — the table indexes every buy/sell from your wallet.
+            P&amp;L appears once you trade.
           </p>
         )}
 
         {/* Task 5: The Vault — settled / acquired assets. Self-hides when the
             platform has no bought-out assets the user has a stake in. */}
-        <VaultSection assets={assets} userAddress={address} />
+        <VaultSection assets={assets} userAddress={address} claimed={claimed} />
       </div>
     </main>
   );
@@ -512,7 +423,7 @@ function PerformerChip({
   kind: 'top' | 'bottom';
   report: RowReport & { pnlPct: number; pnl: number };
 }) {
-  const positive = kind === 'top';
+  const positive = report.pnl >= 0;
   const Icon = positive ? TrendingUp : TrendingDown;
   return (
     <div className={`panel p-4 flex items-center gap-4 ${positive ? '' : ''}`}>
@@ -524,7 +435,7 @@ function PerformerChip({
         <Icon className="w-4 h-4" strokeWidth={2.4} />
       </div>
       <div className="min-w-0 flex-1">
-        <p className="eyebrow mb-1">{positive ? 'Top Performer' : 'Biggest Lag'}</p>
+        <p className="eyebrow mb-1">{kind === 'top' ? 'Top Performer' : 'Biggest Lag'}</p>
         <p className="text-sm font-semibold truncate">{report.name}</p>
       </div>
       <div className="text-right flex-shrink-0">

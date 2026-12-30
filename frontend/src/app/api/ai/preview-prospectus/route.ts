@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { callAiEngine, publicStatus } from "@/lib/aiEngine";
-import { getSession } from "@/lib/auth";
+import { requireUser } from "@/lib/apiGuard";
 
 /**
  * Stateless preview endpoint.
@@ -17,9 +17,9 @@ import { getSession } from "@/lib/auth";
  * acceptable price of "seller sees the prospectus before they mint".
  */
 export async function POST(req: NextRequest) {
-  // Costs a paid search / LLM call, so it needs a signed-in user. The create
-  // wizard already requires one.
-  if (!(await getSession())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  // Every call costs a paid search or LLM call.
+  const { error } = await requireUser(req, "prospectus");
+  if (error) return error;
 
   const body = (await req.json().catch(() => null)) as {
     name?: string;

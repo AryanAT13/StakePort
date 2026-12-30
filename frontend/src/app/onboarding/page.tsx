@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { ArrowRight, Loader2 } from 'lucide-react';
 import { useSession } from '@/hooks/useSession';
 import { useSiweSignIn } from '@/hooks/useSiweSignIn';
+import { apiWrite } from '@/lib/apiClient';
 import { LogoLockup } from '@/components/brand/Logo';
 
 /**
@@ -38,7 +39,7 @@ const RISK_PROFILES = [
 
 export default function OnboardingPage() {
   const router = useRouter();
-  const { isConnected } = useAccount();
+  const { address, isConnected } = useAccount();
   const { openConnectModal } = useConnectModal();
   const { user, loading, refetch } = useSession();
   const { signIn } = useSiweSignIn();
@@ -76,19 +77,14 @@ export default function OnboardingPage() {
     setSubmitting(true);
     try {
       // SIWE once — only if we don't already have a session for this wallet.
-      if (!user) await signIn();
+      if (user?.walletAddress !== address?.toLowerCase()) await signIn();
 
-      const res = await fetch('/api/auth/profile', {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          displayName: displayName.trim(),
-          ageConfirmed: ageOk,
-          riskProfile: risk,
-          interests,
-        }),
-      });
+      const res = await apiWrite(
+        '/api/auth/profile',
+        address,
+        { displayName: displayName.trim(), ageConfirmed: ageOk, riskProfile: risk, interests },
+        'PATCH'
+      );
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
         throw new Error(j.error || 'Could not save profile.');

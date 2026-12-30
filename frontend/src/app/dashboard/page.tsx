@@ -22,6 +22,7 @@ import Link from 'next/link';
 import Navbar from '@/components/Navbar';
 import PageAtmosphere from '@/components/PageAtmosphere';
 import { useSession } from '@/hooks/useSession';
+import { apiWrite } from '@/lib/apiClient';
 
 const INTERESTS = [
   'Watches', 'Cars', 'Art', 'Real Estate', 'Sneakers', 'Wines', 'Spirits', 'Collectibles',
@@ -76,16 +77,12 @@ export default function SettingsPage() {
     }
     setSaving(true);
     try {
-      const res = await fetch('/api/auth/profile', {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          displayName: displayName.trim(),
-          riskProfile: risk,
-          interests,
-        }),
-      });
+      const res = await apiWrite(
+        '/api/auth/profile',
+        address,
+        { displayName: displayName.trim(), riskProfile: risk, interests },
+        'PATCH'
+      );
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
         throw new Error(j.error || 'Could not save profile.');

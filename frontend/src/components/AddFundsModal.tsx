@@ -25,38 +25,30 @@ type Props = {
 
 const PRESETS = [1000, 5000, 25000, 100000];
 
-export default function AddFundsModal({ open, onClose, onMinted }: Props) {
+export default function AddFundsModal({ open, ...props }: Props) {
+  // Mounted only while open, so every opening starts with clean state.
+  return open ? <Modal {...props} /> : null;
+}
+
+function Modal({ onClose, onMinted }: Omit<Props, 'open'>) {
   const { address } = useAccount();
-  const { writeContract, isPending, data: hash, reset } = useWriteContract();
+  const { writeContract, isPending, data: hash } = useWriteContract();
   const [amount, setAmount] = useState('');
   const [confirmed, setConfirmed] = useState(false);
 
-  // Reset internal state when the modal is closed so a reopen starts clean.
-  useEffect(() => {
-    if (!open) {
-      setAmount('');
-      setConfirmed(false);
-      reset();
-    }
-  }, [open, reset]);
-
   // Lock body scroll while the modal is open.
   useEffect(() => {
-    if (!open) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = prev; };
-  }, [open]);
+  }, []);
 
   // Esc to close.
   useEffect(() => {
-    if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
+  }, [onClose]);
 
   function handleMint() {
     if (!address || !amount || parseFloat(amount) <= 0) return;

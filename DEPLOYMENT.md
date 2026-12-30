@@ -100,10 +100,12 @@ NEXT_PUBLIC_ASSET_FACTORY_ADDRESS=0x....
 cd frontend
 # put the two Neon URLs in frontend/.env (DATABASE_URL + DIRECT_URL)
 npm install
-npm run db:push        # creates User, AssetMetadata, Trade, AuthNonce
+npm run db:push        # creates or updates the tables
 ```
 
 `db push` reads `DIRECT_URL` (pgbouncer can't run schema changes). You should see "Your database is now in sync with your Prisma schema."
+
+> Run `npm run db:push` again **before** deploying any version that changes `prisma/schema.prisma`. Vercel builds don't touch the database.
 
 ---
 

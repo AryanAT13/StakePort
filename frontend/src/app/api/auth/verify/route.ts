@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { SiweMessage } from "siwe";
 import { prisma } from "@/lib/db";
 import { setSessionCookie, signSession } from "@/lib/auth";
+import { isOurDomain, nonceCutoff } from "@/lib/siwe.server";
 
 /**
  * Verify a SIWE signature, upsert the user, and hand out a session cookie.
@@ -24,17 +25,25 @@ export async function POST(req: NextRequest) {
 
     const siwe = new SiweMessage(message);
 
-    // Defense in depth: ensure the nonce was issued by us *and* hasn't been
-    // burned already. We delete it before signature verification so a botched
-    // verify still consumes the nonce (no retry-amplified guessing).
-    const nonceRow = await prisma.authNonce.findUnique({ where: { nonce: siwe.nonce } });
-    if (!nonceRow) {
-      return NextResponse.json({ error: "Invalid or expired nonce" }, { status: 400 });
+    if (!isOurDomain(siwe.domain, req)) {
+      return NextResponse.json({ error: "Message was signed for another site" }, { status: 401 });
     }
-    await prisma.authNonce.delete({ where: { nonce: siwe.nonce } });
 
-    // siwe also re-checks the nonce internally if you pass it. Belt and braces.
-    const result = await siwe.verify({ signature, nonce: siwe.nonce });
+    // The nonce must be ours, unused, and under 10 minutes old. Deleting it IS the
+    // check, so two simultaneous requests can't both spend it, and a botched
+    // signature still burns it.
+    const spent = await prisma.authNonce.deleteMany({
+      where: { nonce: siwe.nonce, createdAt: { gte: nonceCutoff() } },
+    });
+    if (spent.count !== 1) {
+      return NextResponse.json({ error: "Sign-in request expired. Try again." }, { status: 400 });
+    }
+
+    // Also enforces the message's own expiry and not-before times, if it has any.
+    const result = await siwe.verify(
+      { signature, domain: siwe.domain, nonce: siwe.nonce },
+      { suppressExceptions: true }
+    );
     if (!result.success) {
       return NextResponse.json({ error: "Signature verification failed" }, { status: 401 });
     }

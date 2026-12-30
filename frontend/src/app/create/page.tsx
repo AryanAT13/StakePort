@@ -23,14 +23,20 @@ import { useRouter } from 'next/navigation';
 import { useAccount, useWriteContract, useWaitForTransactionReceipt } from 'wagmi';
 import { decodeEventLog, parseEther } from 'viem';
 import Link from 'next/link';
+import { toast } from 'sonner';
 import { ArrowLeft, ArrowRight, Loader2, UploadCloud, X, Sparkles, Activity, Check, AlertTriangle } from 'lucide-react';
 import { describeComps, type FairValueEstimate } from '@/lib/fairValue';
 import Navbar from '@/components/Navbar';
 import StepIndicator from '@/components/create/StepIndicator';
 import { ASSET_FACTORY_ADDRESS, ASSET_FACTORY_ABI } from '@/constants/contracts';
 import { useSession } from '@/hooks/useSession';
+import { apiWrite, readJson } from '@/lib/apiClient';
 import { formatCompactUsd } from '@/lib/format';
 
+
+// Same rules as /api/upload, checked here so people find out before uploading.
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
 const INITIAL = {
   name: '',
@@ -46,7 +52,7 @@ const INITIAL = {
 export default function CreateAssetWizard() {
   const router = useRouter();
   const { user, loading: sessionLoading, resolved: sessionResolved } = useSession();
-  const { isConnected } = useAccount();
+  const { address, isConnected } = useAccount();
 
   // ---- Auth gate (see /markets/page.tsx for routing rules) -------------
   useEffect(() => {
@@ -89,7 +95,6 @@ export default function CreateAssetWizard() {
     () => form.name.trim().length >= 2 && form.symbol.trim().length >= 1 && parseFloat(form.valuation) > 0 && form.description.trim().length >= 20,
     [form]
   );
-  const step2Valid = form.imageUrls.length > 0;
   const step3Valid = form.prospectus.length > 0;
 
   // ---- IPFS upload (Step 2 → Step 3 boundary) --------------------------
@@ -98,16 +103,19 @@ export default function CreateAssetWizard() {
   async function uploadImagesToIpfs(): Promise<string[]> {
     const urls: string[] = [];
     setUploadProgress({ done: 0, total: form.files.length });
-    for (let i = 0; i < form.files.length; i++) {
-      const fd = new FormData();
-      fd.append('file', form.files[i]!);
-      const res = await fetch('/api/upload', { method: 'POST', body: fd });
-      if (!res.ok) throw new Error('Image upload failed');
-      const { ipfsHash } = (await res.json()) as { ipfsHash: string };
-      urls.push(`https://gateway.pinata.cloud/ipfs/${ipfsHash}`);
-      setUploadProgress({ done: i + 1, total: form.files.length });
+    try {
+      for (let i = 0; i < form.files.length; i++) {
+        const fd = new FormData();
+        fd.append('file', form.files[i]!);
+        const res = await apiWrite('/api/upload', address, fd);
+        const { ipfsHash } = await readJson<{ ipfsHash: string }>(res, 'Image upload failed');
+        urls.push(`https://gateway.pinata.cloud/ipfs/${ipfsHash}`);
+        setUploadProgress({ done: i + 1, total: form.files.length });
+      }
+    } finally {
+      // Also on failure: while progress is set, Continue stays disabled.
+      setUploadProgress(null);
     }
-    setUploadProgress(null);
     return urls;
   }
 
@@ -116,23 +124,12 @@ export default function CreateAssetWizard() {
     setError(null);
     setGenerating({ prospectus: true, fairValue: true });
     // Run both in parallel — both endpoints are independent and slow.
-    const prospectusPromise = fetch('/api/ai/preview-prospectus', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: form.name, description: form.description, imageUrl }),
-    }).then(async (r) => {
-      if (!r.ok) throw new Error('Prospectus generation failed');
-      return (await r.json()) as { prospectus: string };
-    });
+    const prospectusPromise = apiWrite('/api/ai/preview-prospectus', address, {
+      name: form.name, description: form.description, imageUrl,
+    }).then((r) => readJson<{ prospectus: string }>(r, 'Prospectus generation failed'));
 
-    const fairValuePromise = fetch('/api/ai/preview-fair-value', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: form.name }),
-    }).then(async (r) => {
-      if (!r.ok) throw new Error('Fair-value generation failed');
-      return (await r.json()) as FairValueEstimate;
-    });
+    const fairValuePromise = apiWrite('/api/ai/preview-fair-value', address, { name: form.name })
+      .then((r) => readJson<FairValueEstimate>(r, 'Fair-value generation failed'));
 
     const [proRes, fvRes] = await Promise.allSettled([prospectusPromise, fairValuePromise]);
 
@@ -143,24 +140,15 @@ export default function CreateAssetWizard() {
     }));
     setGenerating({ prospectus: false, fairValue: false });
 
-    if (proRes.status === 'rejected' && fvRes.status === 'rejected') {
-      setError('AI engine unreachable. Make sure the Python service is running.');
+    // The prospectus is required to continue, so say why it is missing.
+    if (proRes.status === 'rejected') {
+      setError(proRes.reason instanceof Error ? proRes.reason.message : 'Prospectus generation failed');
     }
   }
 
   // ---- Mint (Step 4) ---------------------------------------------------
-  const { writeContract, data: txHash, isPending: writePending, reset: resetWrite, error: writeError } = useWriteContract();
+  const { writeContract, data: txHash, isPending: writePending, reset: resetWrite } = useWriteContract();
   const { data: receipt, isLoading: txConfirming, isSuccess: txSuccess } = useWaitForTransactionReceipt({ hash: txHash });
-
-  // Release the re-entrancy guard if the wallet rejects the signature so
-  // the user can press "Launch" again. (Receipt-success path doesn't need
-  // a release — the next effect routes away from the page.)
-  useEffect(() => {
-    if (writeError) {
-      mintingRef.current = false;
-      setMintingNow(false);
-    }
-  }, [writeError]);
 
   // When the receipt lands, decode the AssetCreated event to find the new
   // contract address, then route to its detail page. This is what makes
@@ -207,9 +195,8 @@ export default function CreateAssetWizard() {
       const blob = new Blob([JSON.stringify(metadata)], { type: 'application/json' });
       const fd = new FormData();
       fd.append('file', new File([blob], 'metadata.json'));
-      const res = await fetch('/api/upload', { method: 'POST', body: fd });
-      if (!res.ok) throw new Error('Metadata pin failed');
-      const { ipfsHash } = (await res.json()) as { ipfsHash: string };
+      const res = await apiWrite('/api/upload', address, fd);
+      const { ipfsHash } = await readJson<{ ipfsHash: string }>(res, 'Metadata pin failed');
       const metadataUri = `https://gateway.pinata.cloud/ipfs/${ipfsHash}`;
 
       // 2. Mint on-chain.
@@ -218,11 +205,16 @@ export default function CreateAssetWizard() {
         abi: ASSET_FACTORY_ABI,
         functionName: 'createAsset',
         args: [form.name, form.symbol.toUpperCase(), metadataUri, parseEther(form.valuation)],
+      }, {
+        onError: (e) => {
+          mintingRef.current = false;
+          setMintingNow(false);
+          if (!/rejected|denied/i.test(e.message)) setError(e.message.split('\n')[0]!.slice(0, 160));
+        },
       });
       // NOTE: we don't release the guard here. The button stays disabled
-      // until the receipt arrives + we route away. If the wallet rejects
-      // the signature, useWriteContract surfaces an error via writeError,
-      // and the catch block below releases the guard so the user can retry.
+      // until the receipt arrives + we route away, or until onError above
+      // releases it so the user can retry.
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Mint failed';
       setError(msg);
@@ -438,7 +430,10 @@ function Step2({
 
   function addFiles(list: FileList | null) {
     if (!list) return;
-    const incoming = Array.from(list).filter((f) => f.type.startsWith('image/'));
+    const images = Array.from(list).filter((f) => IMAGE_TYPES.includes(f.type));
+    const incoming = images.filter((f) => f.size <= MAX_IMAGE_BYTES);
+    if (images.length < list.length) toast.error('Use JPEG, PNG, WebP, GIF or AVIF images.');
+    if (incoming.length < images.length) toast.error('Each image must be 4 MB or smaller.');
     setForm((f) => ({ ...f, files: [...f.files, ...incoming].slice(0, 8), imageUrls: [] }));
   }
 
@@ -464,14 +459,14 @@ function Step2({
           ref={inputRef}
           type="file"
           multiple
-          accept="image/*"
+          accept={IMAGE_TYPES.join(',')}
           onChange={(e) => addFiles(e.target.files)}
           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
         />
         <div className="py-14 px-6 text-center pointer-events-none">
           <UploadCloud className="w-7 h-7 mx-auto mb-4 text-zinc-500" strokeWidth={1.5} />
           <p className="text-sm text-zinc-200 mb-1">Drag and drop, or click to browse</p>
-          <p className="text-xs text-zinc-500">Up to 8 images · JPEG / PNG / WebP</p>
+          <p className="text-xs text-zinc-500">Up to 8 images · JPEG / PNG / WebP · 4 MB each</p>
         </div>
       </div>
 

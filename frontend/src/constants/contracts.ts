@@ -60,6 +60,7 @@ export const REAL_WORLD_ASSET_ABI = parseAbi([
   "event LiquidityAdded(uint256 tokens, uint256 usdc)",
   "event BuyoutProposed(address indexed buyer, uint256 amount)",
   "event CashedOut(address indexed tokenHolder, uint256 amount)",
+  "event Transfer(address indexed from, address indexed to, uint256 value)",
 ]);
 
 export const ERC20_ABI = parseAbi([

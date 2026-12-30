@@ -1,13 +1,11 @@
-# Sample Hardhat Project
+# StakePort contracts
 
-This project demonstrates a basic Hardhat use case. It comes with a sample contract, a test for that contract, and a Hardhat Ignition module that deploys that contract.
+`AssetFactory` deploys one `TradeableAsset` (ERC-20 shares, AMM, vesting, buyout) per listing. `MockUSDC` is the testnet payment token.
 
-Try running some of the following tasks:
-
-```shell
-npx hardhat help
-npx hardhat test
-REPORT_GAS=true npx hardhat test
-npx hardhat node
-npx hardhat ignition deploy ./ignition/modules/Lock.ts
+```bash
+npm install
+npm test                  # Hardhat test suite
+npx hardhat node          # local chain
+npm run deploy:local      # deploy to it and print the addresses
+npm run deploy:sepolia    # needs .env, see .env.example
 ```

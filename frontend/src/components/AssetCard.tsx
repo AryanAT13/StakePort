@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { useReadContract } from 'wagmi';
 import { REAL_WORLD_ASSET_ABI } from '@/constants/contracts';
 import { formatEther } from 'viem';
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 import { formatCompactUsd, categoryLabel } from '@/lib/format';
+import { PLACEHOLDER, useAssetImages } from '@/hooks/useAssetImages';
 
 /**
  * Phase 4 asset card.
@@ -24,9 +24,8 @@ import { formatCompactUsd, categoryLabel } from '@/lib/format';
  *   [market cap]
  *   [fair value chip — only if the oracle has a number for this asset]
  *
- * Cache strategy on image: the on-chain `assetUrl` points to an IPFS JSON
- * blob with the real image array. We fetch it once and stash the first
- * image in component state. Failure falls back to a clean placeholder.
+ * The image comes from useAssetImages, which caches it and falls back to a
+ * placeholder.
  */
 
 type Meta = {
@@ -38,8 +37,6 @@ type Props = {
   assetAddress: `0x${string}`;
   meta?: Meta;
 };
-
-const PLACEHOLDER = 'https://placehold.co/600x600/0a0a0a/27272a?text=%E2%97%87';
 
 export default function AssetCard({ assetAddress, meta }: Props) {
   const { data: name } = useReadContract({
@@ -64,38 +61,7 @@ export default function AssetCard({ assetAddress, meta }: Props) {
     address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'sold',
   });
 
-  // ---- Image resolution -------------------------------------------------
-  // `assetUrl` is one of three shapes in the wild:
-  //   1. IPFS JSON metadata: { name, description, images: [...] }   (new)
-  //   2. comma-joined list of image gateway URLs                    (legacy)
-  //   3. a single direct image URL                                   (legacy)
-  // We tolerate all three and degrade gracefully to a placeholder.
-  const [thumb, setThumb] = useState<string | null>(null);
-  useEffect(() => {
-    if (!assetUrl) return;
-    const url = assetUrl as string;
-    if (!url) return setThumb(null);
-    if (!url.startsWith('http')) {
-      setThumb(url.includes(',') ? url.split(',')[0]!.trim() : url);
-      return;
-    }
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(url);
-        const ct = res.headers.get('content-type') || '';
-        if (ct.includes('json')) {
-          const j = (await res.json()) as { images?: string[] };
-          if (!cancelled) setThumb(j.images?.[0] ?? PLACEHOLDER);
-        } else {
-          if (!cancelled) setThumb(url);
-        }
-      } catch {
-        if (!cancelled) setThumb(PLACEHOLDER);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [assetUrl]);
+  const [thumb] = useAssetImages(assetUrl);
 
   if (!name) {
     return (
@@ -123,7 +89,7 @@ export default function AssetCard({ assetAddress, meta }: Props) {
         <div className="relative aspect-square bg-zinc-900 overflow-hidden">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={thumb ?? PLACEHOLDER}
+            src={thumb}
             alt={name as string}
             className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-500"
             onError={(e) => { (e.currentTarget as HTMLImageElement).src = PLACEHOLDER; }}

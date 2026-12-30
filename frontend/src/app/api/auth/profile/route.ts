@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/auth";
+import { requireUser } from "@/lib/apiGuard";
 import { prisma } from "@/lib/db";
 
 /**
@@ -9,12 +9,12 @@ import { prisma } from "@/lib/db";
  * We intentionally do not allow editing `walletAddress` — it's the auth key.
  */
 export async function PATCH(req: NextRequest) {
-  const session = await getSession();
-  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const { session, error } = await requireUser(req);
+  if (error) return error;
 
   const body = (await req.json().catch(() => null)) as {
-    displayName?: string;
-    avatarUrl?: string;
+    displayName?: string | null;
+    avatarUrl?: string | null;
     interests?: string[];
     riskProfile?: string;
     ageConfirmed?: boolean;
@@ -23,8 +23,12 @@ export async function PATCH(req: NextRequest) {
 
   // Light validation — we don't trust the client even though the cookie is
   // signed. Display name length cap, risk profile whitelist, etc.
-  const displayName = body.displayName?.slice(0, 40).trim() || null;
-  const avatarUrl = body.avatarUrl?.slice(0, 500) || null;
+  // `undefined` (field not sent) must stay undefined, meaning "leave it alone".
+  // Only an explicit null or "" clears a field.
+  const text = (v: unknown, max: number) =>
+    v === undefined ? undefined : String(v ?? "").trim().slice(0, max) || null;
+  const displayName = text(body.displayName, 40);
+  const avatarUrl = text(body.avatarUrl, 500);
   const interests = Array.isArray(body.interests)
     ? JSON.stringify(body.interests.slice(0, 10).map((s) => String(s).slice(0, 30)))
     : undefined;

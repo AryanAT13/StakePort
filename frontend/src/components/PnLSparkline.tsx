@@ -2,26 +2,21 @@
 
 import { AreaChart, Area, ResponsiveContainer, YAxis, Tooltip } from 'recharts';
 import { formatCompactUsd } from '@/lib/format';
+import type { PnlPoint } from '@/lib/portfolio';
 
 /**
- * P&L sparkline — fed by the trades the user has indexed via /api/trades.
- *
- * Each data point is taken at the moment of a trade (we don't have a
- * server-side price feed to interpolate between events). The line draws
- * the running portfolio value computed at each trade — holdings × the most
- * recent priceAfter for each asset, summed.
+ * P&L sparkline, fed by pnlHistory() in lib/portfolio.ts: one point per trade
+ * plus one at today's prices.
  *
  * Stroke / fill flip colour based on the sign of the journey (start → end).
  * Tooltip is dense but minimal: timestamp + value, no axis ticks.
  */
 
-export type Point = { t: number; value: number; pnl: number };
-
 export default function PnLSparkline({
   points,
   height = 96,
 }: {
-  points: Point[];
+  points: PnlPoint[];
   height?: number;
 }) {
   if (points.length < 2) {

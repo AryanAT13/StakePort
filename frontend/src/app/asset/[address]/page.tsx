@@ -21,16 +21,16 @@
  *         - Buyout    (when !sold + !creator)
  *         - "Market not active" placeholder otherwise
  *
- * Data hooks largely preserved from the prior version — we redesign the
- * presentation, not the wagmi wiring. The AI endpoints stay cached server-side
- * so re-renders don't burn Gemini / SerpAPI credits.
+ * Price history and volume come from trades the server verified on-chain. The AI
+ * endpoints are cached server-side, so re-renders don't burn Gemini / SerpAPI
+ * credits.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useAccount, useReadContract, useWriteContract, useWaitForTransactionReceipt } from 'wagmi';
-import { useQueryClient } from '@tanstack/react-query';
-import { decodeEventLog, formatEther, parseEther, parseAbiItem } from 'viem';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { decodeEventLog, formatEther, parseEther } from 'viem';
 import { Activity, AlertTriangle, ChevronLeft, ChevronRight, Lock, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import Link from 'next/link';
@@ -40,10 +40,12 @@ import RiskAlignmentCard from '@/components/RiskAlignmentCard';
 import PageAtmosphere from '@/components/PageAtmosphere';
 import { describeComps, type FairValueEstimate } from '@/lib/fairValue';
 import { REAL_WORLD_ASSET_ABI, ERC20_ABI, MOCK_USDC_ADDRESS } from '@/constants/contracts';
-import { getClientPublicClient } from '@/lib/clientChain';
+import { PLACEHOLDER, useAssetImages } from '@/hooks/useAssetImages';
+import { apiWrite, readJson } from '@/lib/apiClient';
+import { buildPriceHistory, type AssetTrades, type ChartPoint } from '@/lib/priceHistory';
+import { flushTrades, queueTrade } from '@/lib/recordTrade';
 import { formatCompactUsd } from '@/lib/format';
 
-const publicClient = getClientPublicClient();
 // Prices move when anyone trades, so poll them about once per block.
 const LIVE = { refetchInterval: 12_000 };
 
@@ -54,12 +56,10 @@ function txErrorMessage(e: Error): string {
   return e.message.split('\n')[0]!.slice(0, 160);
 }
 
-const PLACEHOLDER = 'https://placehold.co/1200x900/0a0a0a/27272a?text=%E2%97%87';
-
 export default function AssetDetailsPage() {
   const { address: assetAddressRaw } = useParams();
   const assetAddress = assetAddressRaw as `0x${string}`;
-  const { address: userAddress } = useAccount();
+  const { address: userAddress, status: walletStatus } = useAccount();
 
   // ---- Asset reads ------------------------------------------------------
   const { data: name } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'assetName' });
@@ -68,13 +68,14 @@ export default function AssetDetailsPage() {
   const { data: assetUrl } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'assetUrl' });
   const { data: currentPrice } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'getPrice', query: LIVE });
   const { data: creatorAddress } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'creator' });
-  const { data: buyoutMinimum } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'minimumBuyoutOffer', query: LIVE });
+  const { data: buyoutMinimum, refetch: refetchBuyoutMinimum } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'minimumBuyoutOffer', query: LIVE });
   const { data: totalSupply } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'totalSupply' });
   const { data: tradingActive } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'tradingActive' });
   const { data: isSold } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'sold' });
   // Phase 9 vesting reads.
   const { data: creatorLocked } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'isCreatorLocked' });
   const { data: creatorUnlockAt } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'creatorUnlockTime' });
+  const { data: openedAt } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'liquidityInitializedAt' });
   const { data: assetBalance } = useReadContract({
     address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'balanceOf',
     args: [userAddress as `0x${string}`], query: { enabled: !!userAddress },
@@ -90,99 +91,54 @@ export default function AssetDetailsPage() {
     args: [userAddress as `0x${string}`, assetAddress], query: { enabled: !!userAddress },
   });
 
-  // ---- Image + metadata resolution -------------------------------------
-  const [images, setImages] = useState<string[]>([]);
-  useEffect(() => {
-    if (!assetUrl) return;
-    const url = assetUrl as string;
-    if (!url) return;
-    if (!url.startsWith('http')) {
-      setImages(url.includes(',') ? url.split(',').map((s) => s.trim()).filter(Boolean) : [url]);
-      return;
-    }
-    let cancelled = false;
-    (async () => {
-      try {
-        const r = await fetch(url);
-        const ct = r.headers.get('content-type') || '';
-        if (ct.includes('json')) {
-          const j = (await r.json()) as { images?: string[] };
-          if (!cancelled) setImages(j.images && j.images.length ? j.images : [PLACEHOLDER]);
-        } else if (!cancelled) {
-          setImages([url]);
-        }
-      } catch {
-        if (!cancelled) setImages([PLACEHOLDER]);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [assetUrl]);
+  const images = useAssetImages(assetUrl);
 
   // ---- AI Appraiser + ML Oracle ----------------------------------------
-  const [prospectus, setProspectus] = useState<string>('');
-  const [prospectusLoading, setProspectusLoading] = useState(true);
-  const [estimate, setEstimate] = useState<FairValueEstimate | null>(null);
+  // Anyone gets the cached answer. Generating a missing one needs a signed-in
+  // user, so the wallet is part of the key: connecting one asks again.
+  const walletSettled = walletStatus === 'connected' || walletStatus === 'disconnected';
+  const aiQuery = { enabled: walletSettled, retry: false, staleTime: 5 * 60_000 } as const;
+  const { data: prospectusData, isPending: prospectusLoading, error: prospectusFailure } = useQuery({
+    ...aiQuery,
+    queryKey: ['ai', 'prospectus', assetAddress, userAddress],
+    queryFn: async () =>
+      readJson<{ prospectus: string }>(
+        await apiWrite('/api/ai/prospectus', userAddress, { address: assetAddress }),
+        'The AI engine may be offline.'
+      ),
+  });
+  const { data: estimate = null, isPending: fairValueLoading, error: fairValueFailure } = useQuery({
+    ...aiQuery,
+    queryKey: ['ai', 'fair-value', assetAddress, userAddress],
+    queryFn: async () =>
+      readJson<FairValueEstimate>(
+        await apiWrite('/api/ai/fair-value', userAddress, { address: assetAddress }),
+        'Oracle offline'
+      ),
+  });
+  const prospectus = prospectusData?.prospectus ?? '';
+  const prospectusError = prospectusFailure?.message ?? null;
+  const fairValueError = fairValueFailure?.message ?? null;
   const fairValue = estimate?.fairValue ?? null;
-  const [fairValueLoading, setFairValueLoading] = useState(true);
 
-  useEffect(() => {
-    if (!assetAddress) return;
-    let cancelled = false;
-
-    (async () => {
-      try {
-        const res = await fetch('/api/ai/prospectus', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ address: assetAddress }),
-        });
-        const j = await res.json();
-        if (!cancelled) setProspectus(res.ok && j.prospectus ? j.prospectus : '');
-      } catch {/* leave empty */}
-      finally { if (!cancelled) setProspectusLoading(false); }
-    })();
-
-    (async () => {
-      try {
-        const res = await fetch('/api/ai/fair-value', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ address: assetAddress }),
-        });
-        const j = await res.json();
-        if (!cancelled && res.ok && typeof j.fairValue === 'number') {
-          setEstimate(j);
-        }
-      } catch {/* leave null */}
-      finally { if (!cancelled) setFairValueLoading(false); }
-    })();
-
-    return () => { cancelled = true; };
-  }, [assetAddress]);
-
-  // ---- Volume (replays Traded events) ----------------------------------
-  const [totalVolume, setTotalVolume] = useState(0);
-  useEffect(() => {
-    if (!assetAddress) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const logs = await publicClient.getLogs({
-          address: assetAddress,
-          event: parseAbiItem('event Traded(address indexed user, string action, uint256 amountIn, uint256 amountOut, uint256 newPrice)'),
-          fromBlock: 'earliest',
-          toBlock: 'latest',
-        });
-        let vol = 0;
-        for (const log of logs) {
-          if (log.args.action === 'BUY') vol += parseFloat(formatEther(log.args.amountIn as bigint));
-          else vol += parseFloat(formatEther(log.args.amountOut as bigint));
-        }
-        if (!cancelled) setTotalVolume(vol);
-      } catch (e) {
-        console.error('[volume] fetch failed', e);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [assetAddress]);
+  // ---- Price history + volume (verified trades) -------------------------
+  const { data: history, status: tradesStatus, dataUpdatedAt } = useQuery({
+    queryKey: ['trades', 'asset', assetAddress],
+    queryFn: async () =>
+      readJson<AssetTrades>(await fetch(`/api/trades/asset/${assetAddress}`), 'Unavailable'),
+    refetchInterval: 15_000,
+  });
+  const chartPoints = useMemo(() => {
+    if (!history) return [];
+    const opening =
+      openedAt && valuation
+        ? { time: Number(openedAt), price: parseFloat(formatEther(valuation)) / 1000 }
+        : null;
+    const live = currentPrice
+      ? { time: Math.floor(dataUpdatedAt / 1000), price: parseFloat(formatEther(currentPrice)) }
+      : null;
+    return buildPriceHistory(history.prices, opening, live);
+  }, [history, dataUpdatedAt, openedAt, valuation, currentPrice]);
 
   // ---- Writes -----------------------------------------------------------
   const { writeContract, isPending, data: hash, error: writeError } = useWriteContract();
@@ -191,21 +147,37 @@ export default function AssetDetailsPage() {
   // A confirmed tx can change any on-chain value on this page (price, quotes,
   // balances, buyout minimum), so refresh every contract read together.
   const queryClient = useQueryClient();
+  // An approval's receipt only has events from the USDC contract.
+  const tradedHash =
+    txSuccess && receipt?.logs.some((l) => l.address.toLowerCase() === assetAddress.toLowerCase())
+      ? receipt.transactionHash
+      : undefined;
   useEffect(() => {
-    if (txSuccess) queryClient.invalidateQueries({ queryKey: ['readContract'] });
+    if (!txSuccess) return;
+    queryClient.invalidateQueries({ queryKey: ['readContract'] });
+    queryClient.invalidateQueries({ queryKey: ['readContracts'] });
   }, [txSuccess, hash, queryClient]);
 
   // ---- Trade indexing + tx toasts ---------------------------------------
   // On a successful receipt we (a) toast the user with what happened and
-  // (b) if it was a Traded event, persist it to the Trade table so the
-  // portfolio can compute average buy price + unrealised P&L. The notify
-  // ref dedupes so StrictMode-double-effects don't toast twice or insert
-  // twice (the API is idempotent on txHash anyway, but the toast isn't).
+  // (b) for a trade or a claim, ask the server to verify and store it. We send
+  // only the hash: the server reads the amounts from the chain itself. The
+  // notify ref stops StrictMode's double effect from toasting twice.
   const notifiedHash = useRef<string | null>(null);
   useEffect(() => {
     if (!txSuccess || !receipt || !hash) return;
     if (notifiedHash.current === hash) return;
     notifiedHash.current = hash;
+
+    const record = () => {
+      if (!userAddress) return;
+      // The mined hash can differ from the one we sent if the wallet sped it up.
+      queueTrade(receipt.transactionHash, userAddress);
+      flushTrades(userAddress).then((result) => {
+        queryClient.invalidateQueries({ queryKey: ['trades'] });
+        if (result === 'signed_out') toast.info('Sign in to add this trade to your history.');
+      });
+    };
 
     let recordedTrade = false;
     for (const log of receipt.logs) {
@@ -217,35 +189,17 @@ export default function AssetDetailsPage() {
         });
         if (decoded.eventName === 'Traded') {
           const args = decoded.args as unknown as {
-            action: string; amountIn: bigint; amountOut: bigint; newPrice: bigint;
+            action: string; amountIn: bigint; amountOut: bigint;
           };
           const isBuy = args.action === 'BUY';
           const tokenAmount = formatEther(isBuy ? args.amountOut : args.amountIn);
-          const usdcAmount = formatEther(isBuy ? args.amountIn : args.amountOut);
           const tokenPretty = parseFloat(tokenAmount).toFixed(2);
 
           toast.success(
             `${isBuy ? 'Bought' : 'Sold'} ${tokenPretty} ${(symbol as string) ?? ''}`.trim()
           );
 
-          // Fire-and-forget indexing. We don't await because the user
-          // doesn't need to wait on our DB write to see their balance
-          // update. If they're not signed in, the endpoint 401s silently.
-          fetch('/api/trades', {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contractAddress: assetAddress,
-              txHash: hash,
-              action: args.action,
-              tokenAmount,
-              usdcAmount,
-              priceAfter: formatEther(args.newPrice),
-              blockNumber: Number(receipt.blockNumber),
-              timestamp: new Date().toISOString(),
-            }),
-          }).catch(() => {/* indexing failure is non-fatal */});
+          record();
           recordedTrade = true;
           break;
         }
@@ -256,6 +210,7 @@ export default function AssetDetailsPage() {
         }
         if (decoded.eventName === 'CashedOut') {
           toast.success('Share claimed.');
+          record();
           recordedTrade = true;
           break;
         }
@@ -270,7 +225,7 @@ export default function AssetDetailsPage() {
       // Approval, or some other event our ABI doesn't decode. Generic toast.
       toast.success('Transaction confirmed.');
     }
-  }, [txSuccess, receipt, hash, assetAddress, symbol]);
+  }, [txSuccess, receipt, hash, symbol, userAddress, queryClient]);
 
   // Write-error toasts. Wallet rejection is suppressed because it's a
   // user-initiated cancel, not an error worth flagging.
@@ -311,7 +266,7 @@ export default function AssetDetailsPage() {
       <AssetHeader
         name={name as string}
         symbol={symbol as string}
-        thumb={images[0] ?? PLACEHOLDER}
+        thumb={images[0]!}
         price={priceNum}
         sold={!!isSold}
         tradingActive={!!tradingActive}
@@ -322,15 +277,20 @@ export default function AssetDetailsPage() {
             Phase 8: stats row moved out to the right rail so the
             prospectus can take the full column width. */}
         <div className="col-span-12 lg:col-span-8 space-y-6 lg:space-y-8">
-          <ImageCarousel images={images.length ? images : [PLACEHOLDER]} sold={!!isSold} />
+          <ImageCarousel images={images} sold={!!isSold} />
 
-          <ChartFrame sold={!!isSold} assetAddress={assetAddress} />
+          <ChartFrame sold={!!isSold} points={chartPoints} status={tradesStatus} />
 
           {/* Task 3: Risk Alignment — buyer-only, directly below the price
               graph. Quant-scored (factor model) + LLM one-liner. */}
-          <RiskAlignmentCard assetAddress={assetAddress} isCreator={isCreator} />
+          <RiskAlignmentCard
+            assetAddress={assetAddress}
+            isCreator={isCreator}
+            ready={!!creatorAddress && !fairValueLoading}
+            category={estimate?.category ?? null}
+          />
 
-          <AIProspectusCard prospectus={prospectus} loading={prospectusLoading} />
+          <AIProspectusCard prospectus={prospectus} loading={prospectusLoading} error={prospectusError} />
         </div>
 
         {/* RIGHT 4/12 — action + risk + oracle + dense stats grid.
@@ -360,6 +320,8 @@ export default function AssetDetailsPage() {
               isCreator={isCreator}
               creatorLocked={!!creatorLocked}
               creatorUnlockAt={creatorUnlockAt as bigint | undefined}
+              userAddress={userAddress}
+              tradedHash={tradedHash}
             />
           )}
 
@@ -377,6 +339,7 @@ export default function AssetDetailsPage() {
             <BuyoutPanel
               assetAddress={assetAddress}
               buyoutMinimum={buyoutMinimum}
+              refetchMinimum={async () => (await refetchBuyoutMinimum({ throwOnError: true })).data}
               allowance={usdcAllowance as bigint | undefined}
               writeContract={writeContract}
               isPending={isPending}
@@ -396,7 +359,9 @@ export default function AssetDetailsPage() {
           <MLFairValueGauge
             estimate={estimate}
             marketCap={marketCap}
+            buyoutCost={buyoutMinimum && !isSold ? parseFloat(formatEther(buyoutMinimum)) : null}
             loading={fairValueLoading}
+            error={fairValueError}
           />
 
           {/* Dense 2x2 stat grid. Sits under the oracle so the right rail
@@ -405,7 +370,7 @@ export default function AssetDetailsPage() {
           <StatsGrid
             marketCap={marketCap}
             valuation={valuationNum}
-            volume={totalVolume}
+            volume={history?.volume ?? null}
             fairValue={fairValue}
           />
         </div>
@@ -576,12 +541,16 @@ function ImageCarousel({ images, sold }: { images: string[]; sold: boolean }) {
 /* CHART FRAME                                                             */
 /* ══════════════════════════════════════════════════════════════════════ */
 
-function ChartFrame({ sold, assetAddress }: { sold: boolean; assetAddress: string }) {
+function ChartFrame({
+  sold, points, status,
+}: {
+  sold: boolean; points: ChartPoint[]; status: 'pending' | 'error' | 'success';
+}) {
   return (
     <div className="relative bg-zinc-950/70 border border-zinc-900 rounded-2xl p-4 md:p-6">
       <div className="flex items-baseline justify-between mb-2">
         <p className="eyebrow">Price History</p>
-        <p className="text-[11px] text-zinc-600 font-mono">on-chain · Traded events</p>
+        <p className="text-[11px] text-zinc-600 font-mono">verified on-chain trades</p>
       </div>
       <div className="relative h-[300px]">
         {sold && (
@@ -591,7 +560,17 @@ function ChartFrame({ sold, assetAddress }: { sold: boolean; assetAddress: strin
             </span>
           </div>
         )}
-        <PriceChart assetAddress={assetAddress} />
+        {points.length > 0 ? (
+          <PriceChart points={points} />
+        ) : (
+          <div className="h-full flex items-center justify-center text-center text-sm text-zinc-500">
+            {status === 'pending'
+              ? 'Loading price history…'
+              : status === 'error'
+              ? 'Price history is unavailable right now.'
+              : 'No trades yet. The chart starts with the first one.'}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -604,14 +583,14 @@ function ChartFrame({ sold, assetAddress }: { sold: boolean; assetAddress: strin
 function StatsGrid({
   marketCap, valuation, volume, fairValue,
 }: {
-  marketCap: number; valuation: number; volume: number; fairValue: number | null;
+  marketCap: number; valuation: number; volume: number | null; fairValue: number | null;
 }) {
   const spread = fairValue && fairValue > 0 && marketCap > 0 ? ((marketCap - fairValue) / fairValue) * 100 : null;
   return (
     <div className="grid grid-cols-2 gap-3">
       <Stat label="Market Cap" value={marketCap > 0 ? formatCompactUsd(marketCap) : '—'} />
       <Stat label="Valuation" value={valuation > 0 ? formatCompactUsd(valuation) : '—'} />
-      <Stat label="Volume" value={volume > 0 ? formatCompactUsd(volume) : '$0.00'} />
+      <Stat label="Volume" value={volume === null ? '—' : formatCompactUsd(volume)} />
       <Stat
         label="Vs Fair"
         value={spread === null ? '—' : `${spread > 0 ? '+' : ''}${spread.toFixed(1)}%`}
@@ -634,7 +613,11 @@ function Stat({ label, value, valueClass = '' }: { label: string; value: string;
 /* AI PROSPECTUS CARD                                                      */
 /* ══════════════════════════════════════════════════════════════════════ */
 
-function AIProspectusCard({ prospectus, loading }: { prospectus: string; loading: boolean }) {
+function AIProspectusCard({
+  prospectus, loading, error,
+}: {
+  prospectus: string; loading: boolean; error: string | null;
+}) {
   // The prospectus card spans the full left column and the prose flows
   // naturally across the entire width — one single-column stream, no
   // column-splitting. Wide-and-short instead of tall-and-narrow, which
@@ -676,7 +659,7 @@ function AIProspectusCard({ prospectus, loading }: { prospectus: string; loading
           ))}
         </div>
       ) : (
-        <p className="text-zinc-600 text-sm">No prospectus available. The AI engine may be offline.</p>
+        <p className="text-zinc-600 text-sm">{error ?? 'No prospectus available.'}</p>
       )}
     </div>
   );
@@ -687,9 +670,11 @@ function AIProspectusCard({ prospectus, loading }: { prospectus: string; loading
 /* ══════════════════════════════════════════════════════════════════════ */
 
 function MLFairValueGauge({
-  estimate, marketCap, loading,
+  estimate, marketCap, buyoutCost, loading, error,
 }: {
-  estimate: FairValueEstimate | null; marketCap: number; loading: boolean;
+  estimate: FairValueEstimate | null; marketCap: number;
+  /** What a buyout costs now, premium included. Null once the asset is sold. */
+  buyoutCost: number | null; loading: boolean; error: string | null;
 }) {
   const fair = estimate?.fairValue ?? null;
   const comps = estimate && describeComps(estimate);
@@ -697,7 +682,8 @@ function MLFairValueGauge({
   // Position on a discount<-fair->premium ruler. We map a ±50% spread to
   // the full 0–100% width and clamp beyond that so extreme outliers don't
   // run off the bar.
-  const spread = fair && fair > 0 ? ((marketCap - fair) / fair) * 100 : null;
+  // No market price (sold, or still loading) means nothing to compare.
+  const spread = fair && fair > 0 && marketCap > 0 ? ((marketCap - fair) / fair) * 100 : null;
   const position = spread !== null ? Math.max(2, Math.min(98, 50 + spread)) : 50;
   const above = (spread ?? 0) > 0;
 
@@ -732,7 +718,7 @@ function MLFairValueGauge({
             )}
           </>
         ) : (
-          <p className="text-xs text-zinc-600">{estimate ? 'No comparable listings found' : 'Oracle offline'}</p>
+          <p className="text-xs text-zinc-600">{estimate ? 'No comparable listings found' : error ?? 'Oracle offline'}</p>
         )}
         {!loading && comps && <p className="text-[11px] text-zinc-500 mt-2 leading-snug">{comps}</p>}
       </div>
@@ -777,8 +763,10 @@ function MLFairValueGauge({
           <AlertTriangle className={`w-3 h-3 mt-0.5 flex-shrink-0 ${above ? 'text-red-400' : 'text-emerald-400'}`} />
           <p className="text-zinc-400 leading-snug">
             {above
-              ? 'AMM trades above oracle — buyout flip becomes profitable.'
-              : 'AMM trades below oracle — buyout floor exposes upside.'}
+              ? 'The market trades above fair value. A buyout would cost more than the asset looks worth.'
+              : buyoutCost !== null && fair !== null && buyoutCost < fair
+              ? `The market trades below fair value. A buyout at ${formatCompactUsd(buyoutCost)} would cost less than the asset looks worth.`
+              : 'The market trades below fair value.'}
           </p>
         </div>
       )}
@@ -798,22 +786,37 @@ type WriteFn = ReturnType<typeof useWriteContract>['writeContract'];
 
 const MAX_SLIPPAGE_BPS = 5_000; // 50%
 
+/** Two decimals, rounded DOWN: a balance must never look bigger than it is, or
+ *  typing the number shown would try to spend more than the wallet holds. */
+function floorAmount(raw: bigint): string {
+  return formatEther(raw - (raw % 10n ** 16n)).replace(/^(\d+)(?:\.(\d+))?$/, (_, whole, frac = '') => `${whole}.${frac.padEnd(2, '0')}`);
+}
+
 function TradePanel({
   assetAddress, symbol, usdcBalance, assetBalance, allowance, writeContract, isPending,
-  isCreator, creatorLocked, creatorUnlockAt,
+  isCreator, creatorLocked, creatorUnlockAt, userAddress, tradedHash,
 }: {
   assetAddress: `0x${string}`; symbol: string;
   usdcBalance: bigint | undefined; assetBalance: bigint | undefined; allowance: bigint | undefined;
   writeContract: WriteFn; isPending: boolean;
   isCreator: boolean; creatorLocked: boolean; creatorUnlockAt: bigint | undefined;
+  userAddress: `0x${string}` | undefined;
+  /** The latest confirmed trade. Approvals don't count. */
+  tradedHash: string | undefined;
 }) {
   const [mode, setMode] = useState<'buy' | 'sell'>('buy');
   const [amount, setAmount] = useState('');
 
+  // The amount is spent once the trade confirms, so empty the box.
+  const [clearedFor, setClearedFor] = useState(tradedHash);
+  if (tradedHash && tradedHash !== clearedFor) {
+    setClearedFor(tradedHash);
+    setAmount('');
+  }
+
   const [slippage, setSlippage] = useState('1'); // percent
 
   const userBalRaw = (mode === 'buy' ? usdcBalance : assetBalance) ?? 0n;
-  const userBal = parseFloat(formatEther(userBalRaw));
 
   // Phase 9 vesting: the creator's founder shares are frozen for sale until
   // the lockup elapses. This blocks the rug-pull (dumping on retail after a
@@ -833,6 +836,7 @@ function TradePanel({
   const parsedAmount = (() => {
     try { return parseEther(amount || '0'); } catch { return 0n; }
   })();
+  const overBalance = parsedAmount > userBalRaw;
   const needsApprove = mode === 'buy' ? (allowance ?? 0n) < parsedAmount : false;
 
   // Slippage guard. The contract quotes the fill at the current price; we send
@@ -861,6 +865,8 @@ function TradePanel({
       args: [assetAddress, parseEther('1000000000')], // 1B USDC — once-and-done
     });
   }
+  // Saved before it confirms, so closing the tab now doesn't lose the trade.
+  const rememberTrade = (hash: string) => { if (userAddress) queueTrade(hash, userAddress); };
   function handleTrade() {
     if (parsedAmount === 0n || !minOut) return; // never trade without a floor
     if (mode === 'buy') {
@@ -869,7 +875,7 @@ function TradePanel({
         abi: REAL_WORLD_ASSET_ABI,
         functionName: 'buyTokens',
         args: [parsedAmount, minOut],
-      });
+      }, { onSuccess: rememberTrade });
     } else {
       // For sell, the contract pulls tokens via _transfer(msg.sender →
       // address(this)) which doesn't need an ERC20 allowance because the
@@ -879,7 +885,7 @@ function TradePanel({
         abi: REAL_WORLD_ASSET_ABI,
         functionName: 'sellTokens',
         args: [parsedAmount, minOut],
-      });
+      }, { onSuccess: rememberTrade });
     }
   }
 
@@ -910,7 +916,7 @@ function TradePanel({
         <div className="flex justify-between text-[10px] uppercase tracking-wider text-zinc-500 mb-2">
           <span>{mode === 'buy' ? 'You pay' : 'You sell'}</span>
           <span className="font-mono tabular-nums">
-            Balance: {userBal.toFixed(2)}
+            Balance: {floorAmount(userBalRaw)}
           </span>
         </div>
         <div className="relative">
@@ -1000,7 +1006,7 @@ function TradePanel({
       {/* CTA */}
       <button
         onClick={needsApprove ? handleApprove : handleTrade}
-        disabled={isPending || parsedAmount === 0n || sellBlockedByVesting || (!needsApprove && !minOut)}
+        disabled={isPending || parsedAmount === 0n || overBalance || sellBlockedByVesting || (!needsApprove && !minOut)}
         className={`w-full py-3.5 rounded-lg font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed ${
           needsApprove
             ? 'bg-white text-black hover:bg-zinc-100'
@@ -1013,6 +1019,8 @@ function TradePanel({
           ? 'Founder shares locked'
           : isPending
           ? 'Confirm in wallet…'
+          : overBalance
+          ? `Not enough ${mode === 'buy' ? 'USDC' : symbol}`
           : needsApprove
           ? 'Unlock USDC'
           : mode === 'buy'
@@ -1089,11 +1097,13 @@ function LaunchpadPanel({
 /* ══════════════════════════════════════════════════════════════════════ */
 
 function BuyoutPanel({
-  assetAddress, buyoutMinimum, allowance, writeContract, isPending,
+  assetAddress, buyoutMinimum, refetchMinimum, allowance, writeContract, isPending,
 }: {
   assetAddress: `0x${string}`; buyoutMinimum: bigint | undefined;
+  refetchMinimum: () => Promise<bigint | undefined>;
   allowance: bigint | undefined; writeContract: WriteFn; isPending: boolean;
 }) {
+  const [checking, setChecking] = useState(false);
   const needsApprove = buyoutMinimum !== undefined && (allowance ?? 0n) < buyoutMinimum;
 
   function handleApprove() {
@@ -1102,11 +1112,24 @@ function BuyoutPanel({
       args: [assetAddress, parseEther('1000000000')],
     });
   }
-  function handleBuyout() {
+  async function handleBuyout() {
     if (buyoutMinimum === undefined) return;
+    // Any trade moves the minimum, so read it again at the last moment.
+    setChecking(true);
+    const latest = await refetchMinimum().catch(() => undefined);
+    setChecking(false);
+    if (latest === undefined) {
+      toast.error('Could not check the current buyout price. Try again.');
+      return;
+    }
+    // Never spend more than the figure on the button the user just pressed.
+    if (latest > buyoutMinimum) {
+      toast.info(`The buyout price rose to ${formatCompactUsd(parseFloat(formatEther(latest)))}. Review it and confirm again.`);
+      return;
+    }
     writeContract({
       address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'initiateBuyout',
-      args: [buyoutMinimum],
+      args: [latest],
     });
   }
 
@@ -1136,10 +1159,10 @@ function BuyoutPanel({
       ) : (
         <button
           onClick={handleBuyout}
-          disabled={isPending || buyoutMinimum === undefined}
+          disabled={isPending || checking || buyoutMinimum === undefined}
           className="w-full py-3 rounded-lg bg-red-500 text-white font-semibold hover:bg-red-400 transition disabled:opacity-40"
         >
-          {isPending ? 'Confirm…' : 'Execute Buyout'}
+          {checking ? 'Checking price…' : isPending ? 'Confirm…' : 'Execute Buyout'}
         </button>
       )}
     </div>
@@ -1156,8 +1179,6 @@ function CashOutPanel({
   userAddress: `0x${string}` | undefined; assetBalance: bigint | undefined; symbol: string;
   writeContract: WriteFn; assetAddress: `0x${string}`; isPending: boolean;
 }) {
-  const balanceNum = assetBalance ? parseFloat(formatEther(assetBalance)) : 0;
-
   // Mirrors cashOut(): held shares, plus the pool payout owed to the creator.
   // The creator can be owed money while holding zero shares.
   const { data: cashPerToken } = useReadContract({ address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'finalCashPerToken' });
@@ -1170,7 +1191,7 @@ function CashOutPanel({
   function handleCashOut() {
     writeContract({
       address: assetAddress, abi: REAL_WORLD_ASSET_ABI, functionName: 'cashOut',
-    });
+    }, { onSuccess: (hash) => { if (userAddress) queueTrade(hash, userAddress); } });
   }
 
   return (
@@ -1185,7 +1206,7 @@ function CashOutPanel({
       <div className="bg-black/40 rounded-lg p-3 mb-4 flex items-center justify-between">
         <span className="text-[10px] uppercase tracking-wider text-zinc-500">Your tokens</span>
         <span className="text-base font-mono font-semibold tabular-nums">
-          {balanceNum.toFixed(2)} {symbol}
+          {floorAmount(assetBalance ?? 0n)} {symbol}
         </span>
       </div>
       <div className="bg-black/40 rounded-lg p-3 mb-4 flex items-center justify-between">

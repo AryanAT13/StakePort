@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { parseAbi, parseAbiItem, formatEther } from 'viem';
+import { parseAbi, formatEther } from 'viem';
 import { prisma } from '@/lib/db';
 import { callAiEngine, publicStatus } from '@/lib/aiEngine';
+import { requireUser } from '@/lib/apiGuard';
 import { getPublicClient } from '@/lib/viemClient';
 import { normalizeAddress } from '@/lib/assetMetadata';
 
@@ -9,7 +10,7 @@ import { normalizeAddress } from '@/lib/assetMetadata';
  * Risk Alignment bridge.
  *
  * Gathers the quantitative feature inputs for an asset (price history from
- * Traded events, pool liquidity, valuation) plus the cached metadata
+ * verified trades, pool liquidity, valuation) plus the cached metadata
  * (category, oracle fair value), forwards them to the Python quant engine
  * (`/api/risk-alignment`), and returns the factor model's tier + score + the
  * LLM-written one-liner.
@@ -34,6 +35,9 @@ const cache = new Map<string, CacheEntry>();
 const TTL_MS = 5 * 60_000;
 
 export async function POST(req: NextRequest) {
+  const { error } = await requireUser(req, 'risk');
+  if (error) return error;
+
   const body = (await req.json().catch(() => null)) as {
     address?: string;
     profile?: string;
@@ -72,28 +76,22 @@ export async function POST(req: NextRequest) {
     const valuation = parseFloat(formatEther(valuationRaw));
     const liquidityUsdc = parseFloat(formatEther(liquidityRaw));
 
-    // --- price history from Traded events --------------------------------
-    // Many RPC providers refuse a full-history log scan. Fall back to the current
-    // price: with the launch price that is still a real, if minimal, history, and
-    // the engine reports it as a cold start instead of the card disappearing.
-    const trades = await client
-      .getLogs({
-        address,
-        event: parseAbiItem(
-          'event Traded(address indexed user, string action, uint256 amountIn, uint256 amountOut, uint256 newPrice)'
-        ),
-        fromBlock: 'earliest',
-        toBlock: 'latest',
-      })
-      .then((logs) => logs.map((l) => parseFloat(formatEther(l.args.newPrice as bigint))))
-      .catch((e) => {
-        console.warn('[risk-alignment] log scan refused, using spot price:', e?.name);
-        return priceRaw > 0n && priceRaw !== valuationRaw / 1000n
-          ? [parseFloat(formatEther(priceRaw))]
-          : [];
-      });
+    // --- price history from verified trades ------------------------------
+    const trades = await prisma.verifiedTrade.findMany({
+      where: { contractAddress: address.toLowerCase(), action: { in: ['BUY', 'SELL'] } },
+      orderBy: [{ blockNumber: 'desc' }, { logIndex: 'desc' }],
+      select: { priceAfter: true },
+      take: 2000,
+    });
+    const history = trades.map((t) => Number(t.priceAfter)).reverse();
     // Trading always opens at valuation / 1000 shares.
-    const priceHistory = [valuation / 1000, ...trades].slice(-2000);
+    const priceHistory = [valuation / 1000, ...history];
+    // If the live price has moved since our last record, a trade happened outside
+    // the app. Include it so the score reflects the market as it is now.
+    const spot = parseFloat(formatEther(priceRaw));
+    if (spot > 0 && Math.abs(spot / priceHistory[priceHistory.length - 1]! - 1) > 1e-9) {
+      priceHistory.push(spot);
+    }
 
     // A weak estimate would add noise to the score, so only pass one worth trusting.
     const trusted = /^(High|Medium)/.test(meta?.fairValueStatus ?? '');

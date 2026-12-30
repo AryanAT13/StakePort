@@ -138,7 +138,7 @@ const FRAGMENT_SHADER = /* glsl */ `
 `;
 
 function Terrain() {
-  const meshRef = useRef<THREE.Mesh>(null!);
+  const materialRef = useRef<THREE.ShaderMaterial>(null!);
   const cameraTarget = useRef(new THREE.Vector3(0, -0.3, 0));
 
   const uniforms = useMemo(
@@ -151,14 +151,15 @@ function Terrain() {
 
   useFrame((state) => {
     const t = state.clock.elapsedTime;
-    uniforms.uTime.value = t;
+    const { uTime, uMouse } = materialRef.current.uniforms;
+    uTime!.value = t;
 
     // Auto-loop bump path — Lissajous: two pairs of sines at incommensurate
     // frequencies so the cursor never settles into a visible repeat within
     // a viewing session. Spans roughly the visible portion of the plane.
     const targetX = Math.sin(t * 0.14) * 9 + Math.cos(t * 0.21) * 3.5;
     const targetY = Math.sin(t * 0.19) * 5.5 + Math.cos(t * 0.11) * 4;
-    uniforms.uMouse.value.set(targetX, targetY);
+    uMouse!.value.set(targetX, targetY);
 
     // Camera drift — very slow figure-8 so the parallax never feels like
     // it's mechanically tracking anything; just gentle living motion.
@@ -168,9 +169,10 @@ function Terrain() {
   });
 
   return (
-    <mesh ref={meshRef} rotation={[-Math.PI / 2.55, 0, 0]} position={[0, -1.3, 0]}>
+    <mesh rotation={[-Math.PI / 2.55, 0, 0]} position={[0, -1.3, 0]}>
       <planeGeometry args={[36, 36, 64, 64]} />
       <shaderMaterial
+        ref={materialRef}
         uniforms={uniforms}
         vertexShader={VERTEX_SHADER}
         fragmentShader={FRAGMENT_SHADER}
