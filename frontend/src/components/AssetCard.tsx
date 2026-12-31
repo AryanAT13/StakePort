@@ -5,7 +5,8 @@ import { REAL_WORLD_ASSET_ABI } from '@/constants/contracts';
 import { formatEther } from 'viem';
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
-import { formatCompactUsd, categoryLabel } from '@/lib/format';
+import { categoryLabel } from '@/lib/categories';
+import { formatCompactUsd } from '@/lib/format';
 import { PLACEHOLDER, useAssetImages } from '@/hooks/useAssetImages';
 
 /**

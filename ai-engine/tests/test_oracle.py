@@ -182,3 +182,26 @@ def test_confidence_tiers_match_real_error_rates():
     assert np.mean(e["high"] <= 0.15) >= 0.95
     assert np.mean(e["medium"] <= 0.35) >= 0.95
     assert np.median(e["high"]) < np.median(e["medium"]) < np.median(e["low"])
+
+
+def test_every_category_has_a_risk_level_and_a_description():
+    from risk_engine import CLASS_RISK
+
+    names = {c.value for c in Category}
+    assert names == set(CLASS_RISK)
+    assert names == {line.split(":")[0] for line in oracle.CATEGORY_GUIDE.splitlines()}
+
+
+@pytest.mark.parametrize("category", sorted(oracle.NO_COMPARABLES))
+def test_classes_without_comparables_never_spend_a_search(client, monkeypatch, category):
+    async def route(prompt, schema):
+        assert schema is Route  # nothing to judge either
+        return Route(category=category)
+
+    async def search(name, category):
+        raise AssertionError("searched")
+
+    monkeypatch.setattr(llm, "generate_json", route)
+    monkeypatch.setattr(oracle, "search_listings", search)
+    j = client.post("/api/fair-value", json={"name": "x"}).json()
+    assert (j["category"], j["predicted_price"], j["confidence"]) == (category.value, 0, "none")

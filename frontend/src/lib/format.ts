@@ -15,17 +15,6 @@ export function formatCompactUsd(n: number, opts: { withSign?: boolean } = {}): 
   return `${sign}$${body}`;
 }
 
-/** Maps the AI engine's category enum to a human label. */
-export function categoryLabel(category: string | null | undefined): string {
-  switch (category) {
-    case 'LUXURY_GOODS': return 'Luxury Goods';
-    case 'VEHICLE': return 'Vehicle';
-    case 'REAL_ESTATE': return 'Real Estate';
-    case 'GENERAL': return 'Other';
-    default: return '';
-  }
-}
-
 /** "just now", "5m ago", "3h ago", "2d ago". `now` is passed in to keep it pure. */
 export function timeAgo(iso: string, now: number): string {
   const minutes = Math.floor((now - new Date(iso).getTime()) / 60_000);

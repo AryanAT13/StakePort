@@ -1,24 +1,21 @@
 'use client';
 
 import { Search } from 'lucide-react';
+import { CATEGORIES as ASSET_CATEGORIES, type Category } from '@/lib/categories';
 
 /**
  * Filter / search / sort bar that sits above the markets grid.
  *
- * Controlled component — the page owns the state. Visually: a single line on
- * desktop (tabs · search · sort) that wraps to two on mobile. Pill-style
- * everywhere so it composes with the rest of the dashboard's rounded UI.
+ * Controlled component — the page owns the state. Category pills get their own
+ * row because there are too many to share one with search and sort.
  */
 
-export type CategoryKey = 'all' | 'LUXURY_GOODS' | 'VEHICLE' | 'REAL_ESTATE' | 'GENERAL';
+export type CategoryKey = 'all' | Category;
 export type SortKey = 'recent' | 'name-asc' | 'valuation-desc';
 
 const CATEGORIES: { key: CategoryKey; label: string }[] = [
   { key: 'all', label: 'All' },
-  { key: 'LUXURY_GOODS', label: 'Luxury' },
-  { key: 'VEHICLE', label: 'Vehicles' },
-  { key: 'REAL_ESTATE', label: 'Real Estate' },
-  { key: 'GENERAL', label: 'Other' },
+  ...(Object.keys(ASSET_CATEGORIES) as Category[]).map((key) => ({ key, label: ASSET_CATEGORIES[key].filter })),
 ];
 
 const SORTS: { key: SortKey; label: string }[] = [
@@ -48,7 +45,7 @@ export default function MarketFilters({
     <div className="mb-6">
       <div className="flex flex-wrap items-center gap-3">
         {/* Category tabs */}
-        <div className="flex gap-1 bg-zinc-950 border border-zinc-900 rounded-full p-1">
+        <div className="w-full flex flex-wrap gap-1 bg-zinc-950 border border-zinc-900 rounded-2xl p-1">
           {CATEGORIES.map((c) => (
             <button
               key={c.key}

@@ -61,7 +61,14 @@ WEIGHTS = {
 # An unrecognised asset gets the highest level: unknown is not the same as safe.
 CLASS_RISK = {
     "REAL_ESTATE": 0.25,
+    "DEED": 0.30,                   # same property, plus reliance on the paperwork
+    "COMMODITY": 0.40,              # liquid and standardised, but the price swings
+    "REVENUE_CONTRACT": 0.50,       # steady income that fades and rests on one payer
     "VEHICLE": 0.55,
+    "EQUITY": 0.65,                 # a single company, not a diversified index
+    "INTELLECTUAL_PROPERTY": 0.80,  # can be invalidated, hard to value or resell
+    "CARBON_ENERGY": 0.80,          # thin market, exposed to policy and quality reviews
+    "ART": 0.80,
     "LUXURY_GOODS": 0.80,
     "GENERAL": 0.80,
 }

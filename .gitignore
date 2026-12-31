@@ -53,3 +53,7 @@ ai-engine/**/__pycache__/
 ai-engine/*.pyc
 ai-engine/**/*.pyc
 ai-engine/.pytest_cache/
+
+# ---- Seeding script ----
+# Progress, plus the seed phrase of the simulated traders.
+.seed-state*

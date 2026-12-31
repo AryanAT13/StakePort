@@ -7,7 +7,7 @@ import { prisma } from '@/lib/db';
  * On-chain reads (price, valuation, sold) stay on the client per card —
  * they're cheap and per-asset. This endpoint serves only the data that
  * lives in our DB cache:
- *   - the AI-generated category (LUXURY_GOODS / VEHICLE / REAL_ESTATE / GENERAL)
+ *   - the AI-generated category (see lib/categories.ts)
  *   - the ML oracle's fair-value snapshot
  *   - the prospectus excerpt (handy for tooltips later)
  *

@@ -98,7 +98,7 @@ def test_random_inputs_stay_in_range_and_tiers_are_balanced():
     for i in range(3000):
         r = score_asset(
             walk(int(rng.integers(0, 80)), rng.uniform(0.005, 0.2), i),
-            list(CLASS_RISK)[i % 4], V, V * rng.uniform(0.4, 2.5), V * rng.uniform(0, 1),
+            list(CLASS_RISK)[i % len(CLASS_RISK)], V, V * rng.uniform(0.4, 2.5), V * rng.uniform(0, 1),
         )
         assert 0 <= r["risk_score"] <= 100 and 0 <= r["confidence"] <= 1
         assert r["risk_tier"] == tier_for(r["risk_score"])
