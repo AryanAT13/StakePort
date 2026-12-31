@@ -13,6 +13,20 @@ export type SessionUser = {
   onboarded: boolean;
 };
 
+type Answer = { user: SessionUser | null } | { error: Error };
+
+/** Never throws. An error means "we don't know", not "signed out". */
+async function readSession(): Promise<Answer> {
+  try {
+    const res = await fetch('/api/auth/me', { credentials: 'include' });
+    if (res.status === 401) return { user: null };
+    if (!res.ok) return { error: new Error(`/api/auth/me ${res.status}`) };
+    return { user: ((await res.json()) as { user?: SessionUser | null }).user ?? null };
+  } catch (e) {
+    return { error: e instanceof Error ? e : new Error('Network error') };
+  }
+}
+
 /**
  * Read the current session from /api/auth/me.
  *
@@ -38,36 +52,26 @@ export function useSession() {
   const [resolved, setResolved] = useState(false);
   const [error, setError] = useState<Error | null>(null);
 
-  const refetch = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch('/api/auth/me', { credentials: 'include' });
-      if (!res.ok) {
-        // 401 = a definitive "not authenticated" — clear the user.
-        // Anything else (5xx, network blip): keep the previous user.
-        if (res.status === 401) {
-          setUser(null);
-          setResolved(true);
-        } else {
-          setError(new Error(`/api/auth/me ${res.status}`));
-        }
-        return;
-      }
-      const j = await res.json();
-      setUser(j.user ?? null);
+  const apply = useCallback((answer: Answer) => {
+    if ('error' in answer) {
+      // Keep the previous user: the cookie may still be valid, we just couldn't
+      // check. `resolved` stays as it was, so the auth gates stay put.
+      setError(answer.error);
+    } else {
+      setUser(answer.user);
       setResolved(true);
       setError(null);
-    } catch (e) {
-      // Network error — DO NOT change `user`. The session cookie may still
-      // be valid; we just couldn't read the server's view of it right now.
-      // The gates will see `resolved` is unchanged and stay put.
-      setError(e instanceof Error ? e : new Error('Network error'));
-    } finally {
-      setLoading(false);
     }
+    setLoading(false);
   }, []);
 
-  useEffect(() => { refetch(); }, [refetch]);
+  // `loading` starts true, so only later reads need to set it.
+  useEffect(() => { readSession().then(apply); }, [apply]);
+
+  const refetch = useCallback(async () => {
+    setLoading(true);
+    apply(await readSession());
+  }, [apply]);
 
   return { user, loading, resolved, error, refetch };
 }

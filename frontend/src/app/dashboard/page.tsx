@@ -57,13 +57,14 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
-  useEffect(() => {
-    if (user) {
-      setDisplayName(user.displayName ?? '');
-      setRisk(user.riskProfile ?? null);
-      setInterests(user.interests ?? []);
-    }
-  }, [user]);
+  // Fill the form whenever a fresh copy of the profile arrives.
+  const [filledFrom, setFilledFrom] = useState<typeof user>(null);
+  if (user && user !== filledFrom) {
+    setFilledFrom(user);
+    setDisplayName(user.displayName ?? '');
+    setRisk(user.riskProfile ?? null);
+    setInterests(user.interests ?? []);
+  }
 
   function toggleInterest(i: string) {
     setInterests((prev) => (prev.includes(i) ? prev.filter((x) => x !== i) : [...prev, i]));

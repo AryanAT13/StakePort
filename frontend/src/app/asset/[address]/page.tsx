@@ -823,10 +823,11 @@ function TradePanel({
   // pump) while leaving buyout-driven cashOut fully available. We only gate
   // the SELL side for the creator; buys are always allowed.
   const sellBlockedByVesting = isCreator && mode === 'sell' && creatorLocked;
+  const [now] = useState(() => Date.now()); // the label counts whole days, so page-load time is close enough
   const unlockLabel = (() => {
     if (!creatorUnlockAt || creatorUnlockAt === 0n) return null;
     const unlockMs = Number(creatorUnlockAt) * 1000;
-    const days = Math.max(0, Math.ceil((unlockMs - Date.now()) / 86_400_000));
+    const days = Math.max(0, Math.ceil((unlockMs - now) / 86_400_000));
     return days > 0 ? `${days} day${days === 1 ? '' : 's'}` : 'soon';
   })();
 
