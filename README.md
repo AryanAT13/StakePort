@@ -89,7 +89,7 @@ Every asset travels the same path — predictable for sellers, transparent for t
 | | Feature | What it does |
 |:---:|---|---|
 | 1 | **AMM Trading** | Constant-product (`x·y=k`) pool prices every fraction continuously. A **2% swap fee stays in the pool**, deepening liquidity and taxing arbitrage bots. |
-| 2 | **AI Appraiser** | Multimodal LLM reads imagery + notes → a standardized Christie's-grade prospectus, cached per asset. |
+| 2 | **AI Appraiser** | Multimodal LLM reads imagery + notes → a standardized, facts-only prospectus, cached per asset. |
 | 3 | **ML Quant Oracle** | LLM-screened SerpAPI comps + Isolation Forest → a fair value with a confidence grade. |
 | 4 | **Risk Alignment** | A transparent factor model scores each asset's risk tier and matches it to *your* onboarding-declared appetite, in plain language. |
 | 5 | **Creator Vesting** | Founder shares are locked from selling for 60 days (anti-rug) — but a hostile buyout still liquidates them in full. |

@@ -7,7 +7,8 @@ import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 import { categoryLabel } from '@/lib/categories';
 import { formatCompactUsd } from '@/lib/format';
-import { PLACEHOLDER, useAssetImages } from '@/hooks/useAssetImages';
+import AssetImage from '@/components/AssetImage';
+import { useAssetImages } from '@/hooks/useAssetImages';
 
 /**
  * Phase 4 asset card.
@@ -88,12 +89,11 @@ export default function AssetCard({ assetAddress, meta }: Props) {
     <Link href={`/asset/${assetAddress}`}>
       <div className="group bg-zinc-950/60 border border-zinc-900 hover:border-zinc-700 rounded-xl overflow-hidden transition-all">
         <div className="relative aspect-square bg-zinc-900 overflow-hidden">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
+          <AssetImage
             src={thumb}
             alt={name as string}
-            className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-500"
-            onError={(e) => { (e.currentTarget as HTMLImageElement).src = PLACEHOLDER; }}
+            sizes="(min-width: 1024px) 300px, 50vw"
+            className="group-hover:scale-[1.04] transition-transform duration-500"
           />
           {/* Live / sold pill */}
           <div className="absolute top-2.5 right-2.5">

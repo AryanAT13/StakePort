@@ -36,10 +36,10 @@ export default function Navbar() {
     <nav className="sticky top-0 z-40 backdrop-blur-xl bg-black/55 border-b border-white/[0.04]">
       <div className="absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-white/[0.08] to-transparent" />
 
-      <div className="max-w-7xl mx-auto px-6 h-14 flex items-center justify-between gap-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-6">
         {/* Brand */}
         <Link href="/markets" aria-label="StakePort markets" className="flex-shrink-0">
-          <LogoLockup />
+          <LogoLockup wordmarkClassName="text-[15px] font-semibold tracking-[-0.012em] text-white max-[359px]:hidden" />
         </Link>
 
         {/* Centre pills */}
@@ -63,10 +63,11 @@ export default function Navbar() {
         </div>
 
         {/* Right — premium List CTA + wallet */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           <Link
             href="/create"
-            className="group relative inline-flex items-center gap-2 px-4 py-2 rounded-full text-[13px] font-semibold transition overflow-hidden"
+            aria-label="List asset"
+            className="group relative inline-flex items-center gap-2 px-3 sm:px-4 py-2 rounded-full text-[13px] font-semibold whitespace-nowrap transition overflow-hidden"
             style={{
               background:
                 'linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%)',
@@ -79,9 +80,9 @@ export default function Navbar() {
               className="w-3.5 h-3.5 transition-transform duration-300 group-hover:rotate-90"
               strokeWidth={2.6}
             />
-            <span>List Asset</span>
+            <span>List<span className="hidden sm:inline"> Asset</span></span>
             <Sparkles
-              className="w-3 h-3 text-blue-500/70 group-hover:text-blue-500 transition-colors"
+              className="hidden sm:block w-3 h-3 text-blue-500/70 group-hover:text-blue-500 transition-colors"
               strokeWidth={2.2}
             />
 

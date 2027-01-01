@@ -1,4 +1,5 @@
 import { parseAbi, isAddress, getAddress } from "viem";
+import { imagesOf, isIpfsGatewayUrl } from "./ipfs";
 import { getPublicClient } from "./viemClient";
 
 /**
@@ -25,21 +26,6 @@ export interface ResolvedAsset {
   metadataUrl: string;
   description?: string;
   images: string[];
-}
-
-// `assetUrl` is written on-chain by whoever lists the asset, so our server must
-// not fetch it blindly. Only IPFS gateways are allowed (the AI engine applies the
-// same list to image URLs).
-const IPFS_HOSTS = ["pinata.cloud", "mypinata.cloud", "ipfs.io", "dweb.link"];
-
-function isIpfsGatewayUrl(raw: string): boolean {
-  if (!URL.canParse(raw)) return false;
-  const { protocol, hostname, port } = new URL(raw);
-  return (
-    protocol === "https:" &&
-    port === "" &&
-    IPFS_HOSTS.some((h) => hostname === h || hostname.endsWith(`.${h}`))
-  );
 }
 
 export function normalizeAddress(raw: string): `0x${string}` | null {
@@ -73,11 +59,12 @@ export async function resolveAsset(address: `0x${string}`): Promise<ResolvedAsse
         cache: "no-store",
         signal: AbortSignal.timeout(15_000),
       });
+      if (!res.ok) throw new Error(`gateway answered ${res.status}`);
       const ct = res.headers.get("content-type") || "";
       if (ct.includes("json")) {
-        const j = (await res.json()) as { description?: string; images?: string[] };
+        const j = (await res.json()) as { description?: string };
         description = j.description;
-        images = Array.isArray(j.images) ? j.images : [];
+        images = imagesOf(j);
       } else {
         // Non-JSON gateway response — treat the URL itself as an image
         images = [metadataUrl];

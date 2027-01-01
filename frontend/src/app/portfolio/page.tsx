@@ -18,6 +18,7 @@ import PageAtmosphere from '@/components/PageAtmosphere';
 import PnLSparkline from '@/components/PnLSparkline';
 import VaultSection from '@/components/VaultSection';
 import { useSession } from '@/hooks/useSession';
+import AssetImage from '@/components/AssetImage';
 import { useAssetImages } from '@/hooks/useAssetImages';
 import { useSharePrice } from '@/hooks/useSharePrice';
 import {
@@ -117,8 +118,9 @@ function AssetRow({
     <tr className="border-t border-zinc-900 hover:bg-white/[0.015] transition group">
       <td className="py-4 px-5">
         <div className="flex items-center gap-3">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={thumb} alt="" className="w-10 h-10 rounded-lg object-cover border border-zinc-900 flex-shrink-0" />
+          <div className="relative w-10 h-10 rounded-lg overflow-hidden border border-zinc-900 flex-shrink-0">
+            <AssetImage src={thumb} alt="" sizes="40px" />
+          </div>
           <div className="min-w-0">
             <div className="text-sm font-semibold truncate flex items-center gap-2">
               {name as string}

@@ -40,7 +40,8 @@ import RiskAlignmentCard from '@/components/RiskAlignmentCard';
 import PageAtmosphere from '@/components/PageAtmosphere';
 import { describeComps, type FairValueEstimate } from '@/lib/fairValue';
 import { REAL_WORLD_ASSET_ABI, ERC20_ABI, MOCK_USDC_ADDRESS } from '@/constants/contracts';
-import { PLACEHOLDER, useAssetImages } from '@/hooks/useAssetImages';
+import AssetImage from '@/components/AssetImage';
+import { useAssetImages } from '@/hooks/useAssetImages';
 import { apiWrite, readJson } from '@/lib/apiClient';
 import { buildPriceHistory, type AssetTrades, type ChartPoint } from '@/lib/priceHistory';
 import { flushTrades, queueTrade } from '@/lib/recordTrade';
@@ -396,8 +397,9 @@ function AssetHeader({
         </Link>
 
         <div className="flex items-center gap-3 min-w-0 flex-1">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={thumb} alt="" className="w-10 h-10 rounded-lg object-cover border border-zinc-900 flex-shrink-0" />
+          <div className="relative w-10 h-10 rounded-lg overflow-hidden border border-zinc-900 flex-shrink-0">
+            <AssetImage src={thumb} alt="" sizes="40px" />
+          </div>
           <div className="min-w-0">
             <h1 className="text-base md:text-lg font-semibold tracking-tight truncate">{name}</h1>
             {symbol && (
@@ -476,15 +478,10 @@ function ImageCarousel({ images, sold }: { images: string[]; sold: boolean }) {
           className="flex overflow-x-auto snap-x snap-mandatory [&::-webkit-scrollbar]:hidden"
           style={{ scrollbarWidth: 'none' }}
         >
-          {images.map((src, i) => (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              key={i}
-              src={src}
-              alt={`View ${i + 1}`}
-              className="snap-center flex-shrink-0 w-full aspect-[4/3] object-cover bg-zinc-900"
-              onError={(e) => { (e.currentTarget as HTMLImageElement).src = PLACEHOLDER; }}
-            />
+          {(images.length ? images : [undefined]).map((src, i) => (
+            <div key={i} className="relative snap-center flex-shrink-0 w-full aspect-[4/3] bg-zinc-900">
+              <AssetImage src={src} alt={`View ${i + 1}`} sizes="(min-width: 1024px) 800px, 100vw" />
+            </div>
           ))}
         </div>
 
@@ -638,9 +635,6 @@ function AIProspectusCard({
             Multimodal · Investment Prospectus
           </p>
         </div>
-        <span className="hidden md:inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.16em] text-zinc-600 border border-zinc-800 rounded-full px-2.5 py-1">
-          Christie&apos;s-grade
-        </span>
       </div>
 
       {loading ? (

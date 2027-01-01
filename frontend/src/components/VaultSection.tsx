@@ -6,6 +6,7 @@ import { formatEther } from 'viem';
 import Link from 'next/link';
 import { Crown, Gem, PackageCheck, ArrowUpRight } from 'lucide-react';
 import { REAL_WORLD_ASSET_ABI } from '@/constants/contracts';
+import AssetImage from '@/components/AssetImage';
 import { useAssetImages } from '@/hooks/useAssetImages';
 import { formatCompactUsd } from '@/lib/format';
 
@@ -101,8 +102,9 @@ function VaultCard({
           {/* gold sheen */}
           <div className="absolute -top-16 -right-16 w-40 h-40 rounded-full bg-amber-400/10 blur-2xl pointer-events-none" />
           <div className="relative flex items-start gap-4">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={thumb} alt="" className="w-16 h-16 rounded-xl object-cover border border-amber-500/20 flex-shrink-0" />
+            <div className="relative w-16 h-16 rounded-xl overflow-hidden border border-amber-500/20 flex-shrink-0">
+              <AssetImage src={thumb} alt="" sizes="64px" />
+            </div>
             <div className="min-w-0 flex-1">
               <span className="inline-flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.16em] text-amber-300 bg-amber-500/15 border border-amber-500/25 px-2 py-0.5 rounded-full mb-2">
                 <Crown className="w-2.5 h-2.5" /> 100% Acquired
@@ -134,8 +136,9 @@ function VaultCard({
       <Link href={`/asset/${assetAddress}`}>
         <div className="group relative overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 p-5 transition hover:border-zinc-700">
           <div className="flex items-start gap-4">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={thumb} alt="" className="w-16 h-16 rounded-xl object-cover border border-zinc-800 flex-shrink-0 grayscale-[0.3]" />
+            <div className="relative w-16 h-16 rounded-xl overflow-hidden border border-zinc-800 flex-shrink-0 grayscale-[0.3]">
+              <AssetImage src={thumb} alt="" sizes="64px" />
+            </div>
             <div className="min-w-0 flex-1">
               <span className="inline-flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.16em] text-zinc-300 bg-zinc-800 border border-zinc-700 px-2 py-0.5 rounded-full mb-2">
                 <PackageCheck className="w-2.5 h-2.5" /> Sold · Liquidated
@@ -173,8 +176,9 @@ function VaultCard({
     <Link href={`/asset/${assetAddress}`}>
       <div className="group relative overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 p-5 transition hover:border-zinc-700">
         <div className="flex items-start gap-4">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={thumb} alt="" className="w-16 h-16 rounded-xl object-cover border border-zinc-800 flex-shrink-0 grayscale-[0.3]" />
+          <div className="relative w-16 h-16 rounded-xl overflow-hidden border border-zinc-800 flex-shrink-0 grayscale-[0.3]">
+            <AssetImage src={thumb} alt="" sizes="64px" />
+          </div>
           <div className="min-w-0 flex-1">
             <span className="inline-flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.16em] text-blue-300 bg-blue-500/15 border border-blue-500/25 px-2 py-0.5 rounded-full mb-2">
               Settled
